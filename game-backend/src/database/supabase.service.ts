@@ -13,19 +13,15 @@ export class SupabaseService implements OnModuleInit {
   constructor(private configService: ConfigService) {}
 
   onModuleInit() {
-    const supabaseUrl = this.configService.get<string>('database.supabaseUrl');
-    const supabaseAnonKey = this.configService.get<string>(
+    const supabaseUrl = this.configService.getOrThrow<string>(
+      'database.supabaseUrl',
+    );
+    const supabaseAnonKey = this.configService.getOrThrow<string>(
       'database.supabaseAnonKey',
     );
-    const supabaseServiceKey = this.configService.get<string>(
+    const supabaseServiceKey = this.configService.getOrThrow<string>(
       'database.supabaseServiceKey',
     );
-
-    if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceKey) {
-      throw new Error(
-        'Supabase configuration is missing. Please check your environment variables.',
-      );
-    }
 
     // Client for user operations (with RLS)
     this.supabase = createClient(supabaseUrl, supabaseAnonKey);

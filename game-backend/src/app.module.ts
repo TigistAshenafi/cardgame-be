@@ -4,6 +4,7 @@ import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { SupabaseService } from './database/supabase.service';
 import { AuthModule } from './modules/auth/auth.module';
+import { GameModule } from './modules/game/game.module';
 import databaseConfig from './config/database.config';
 import socketConfig from './config/socket.config';
 
@@ -15,6 +16,7 @@ import socketConfig from './config/socket.config';
       envFilePath: '.env',
     }),
     AuthModule,
+    GameModule,
   ],
   controllers: [AppController],
   providers: [AppService, SupabaseService],

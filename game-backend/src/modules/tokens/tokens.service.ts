@@ -388,6 +388,138 @@ export class TokensService {
   }
 
   /**
+   * Process match conclusion with commission deduction and winner reward distribution
+   * @param winnerId - The winner's user ID
+   * @param totalStake - Total stake amount from both players
+   * @param matchId - The match ID for reference
+   * @param commissionRate - Commission rate (default from constants)
+   * @returns Object containing commission amount, winnings amount, and transaction record
+   */
+  async processMatchConclusion(
+    winnerId: string,
+    totalStake: number,
+    matchId: string,
+    commissionRate: number = GAME_CONSTANTS.DEFAULT_COMMISSION_RATE
+  ): Promise<{
+    commission: number;
+    winnings: number;
+    transaction: Transaction;
+  }> {
+    if (totalStake <= 0) {
+      throw new BadRequestException('Total stake must be positive');
+    }
+
+    if (commissionRate < 0 || commissionRate > 1) {
+      throw new BadRequestException('Commission rate must be between 0 and 1');
+    }
+
+    if (!winnerId || !matchId) {
+      throw new BadRequestException('Winner ID and Match ID are required');
+    }
+
+    // Calculate commission and winnings
+    const commission = this.calculateCommission(totalStake, commissionRate);
+    const winnings = totalStake - commission;
+
+    const client = this.supabaseService.getAdminClient();
+
+    try {
+      // Create transaction record for match conclusion
+      const { data: transaction, error: transactionError } = await client
+        .from('transactions')
+        .insert({
+          user_id: winnerId,
+          type: 'winnings',
+          amount: winnings,
+          status: 'pending',
+          payment_reference: `match_${matchId}_winnings_${Date.now()}`,
+        })
+        .select()
+        .single();
+
+      if (transactionError) {
+        throw new InternalServerErrorException(`Failed to create transaction: ${transactionError.message}`);
+      }
+
+      // Award winnings to winner's balance
+      const { error: balanceError } = await client
+        .from('users')
+        .update({ 
+          token_balance: client.raw(`token_balance + ${winnings}`),
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', winnerId);
+
+      if (balanceError) {
+        // Mark transaction as failed
+        await client
+          .from('transactions')
+          .update({ status: 'failed' })
+          .eq('id', transaction.id);
+        
+        throw new InternalServerErrorException(`Failed to award winnings: ${balanceError.message}`);
+      }
+
+      // Mark transaction as completed
+      const { data: completedTransaction, error: updateError } = await client
+        .from('transactions')
+        .update({ status: 'completed' })
+        .eq('id', transaction.id)
+        .select()
+        .single();
+
+      if (updateError) {
+        throw new InternalServerErrorException(`Failed to complete transaction: ${updateError.message}`);
+      }
+
+      return {
+        commission,
+        winnings,
+        transaction: this.mapTransactionFromDb(completedTransaction),
+      };
+    } catch (error) {
+      if (error instanceof BadRequestException || error instanceof InternalServerErrorException) {
+        throw error;
+      }
+      throw new InternalServerErrorException(`Match conclusion processing failed: ${error.message}`);
+    }
+  }
+
+  /**
+   * Calculate winner reward distribution for a match
+   * @param totalStake - Total stake amount from both players
+   * @param commissionRate - Commission rate (default from constants)
+   * @returns Object with commission and winnings breakdown
+   */
+  calculateWinnerRewardDistribution(
+    totalStake: number,
+    commissionRate: number = GAME_CONSTANTS.DEFAULT_COMMISSION_RATE
+  ): {
+    totalStake: number;
+    commission: number;
+    winnings: number;
+    commissionPercentage: number;
+  } {
+    if (totalStake <= 0) {
+      throw new BadRequestException('Total stake must be positive');
+    }
+
+    if (commissionRate < 0 || commissionRate > 1) {
+      throw new BadRequestException('Commission rate must be between 0 and 1');
+    }
+
+    const commission = this.calculateCommission(totalStake, commissionRate);
+    const winnings = totalStake - commission;
+
+    return {
+      totalStake,
+      commission,
+      winnings,
+      commissionPercentage: commissionRate * 100, // Convert to percentage for display
+    };
+  }
+
+  /**
    * Calculate commission for a given stake amount
    * @param stakeAmount - The stake amount
    * @param commissionRate - Commission rate (default from constants)

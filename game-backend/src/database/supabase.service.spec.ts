@@ -10,6 +10,7 @@ describe('SupabaseService', () => {
 
   const mockConfigService = {
     get: jest.fn(),
+    getOrThrow: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -30,7 +31,7 @@ describe('SupabaseService', () => {
   describe('Database Connection Properties', () => {
     beforeEach(() => {
       // Mock valid configuration
-      mockConfigService.get.mockImplementation((key: string) => {
+      mockConfigService.getOrThrow.mockImplementation((key: string) => {
         switch (key) {
           case 'database.supabaseUrl':
             return 'https://test.supabase.co';
@@ -39,7 +40,7 @@ describe('SupabaseService', () => {
           case 'database.supabaseServiceKey':
             return 'test-service-key';
           default:
-            return undefined;
+            throw new Error(`Configuration key ${key} not found`);
         }
       });
     });
@@ -70,7 +71,7 @@ describe('SupabaseService', () => {
             }),
             (config) => {
               // Property: For any valid Supabase configuration, the service should initialize successfully
-              mockConfigService.get.mockImplementation((key: string) => {
+              mockConfigService.getOrThrow.mockImplementation((key: string) => {
                 switch (key) {
                   case 'database.supabaseUrl':
                     return config.supabaseUrl;
@@ -79,7 +80,7 @@ describe('SupabaseService', () => {
                   case 'database.supabaseServiceKey':
                     return config.supabaseServiceKey;
                   default:
-                    return undefined;
+                    throw new Error(`Configuration key ${key} not found`);
                 }
               });
 
@@ -125,25 +126,35 @@ describe('SupabaseService', () => {
           }),
           (invalidConfig) => {
             // Property: For any invalid configuration, initialization should fail
-            mockConfigService.get.mockImplementation((key: string) => {
+            mockConfigService.getOrThrow.mockImplementation((key: string) => {
               switch (key) {
                 case 'database.supabaseUrl':
+                  if (!invalidConfig.supabaseUrl)
+                    throw new Error(
+                      'SUPABASE_URL environment variable is required',
+                    );
                   return invalidConfig.supabaseUrl;
                 case 'database.supabaseAnonKey':
+                  if (!invalidConfig.supabaseAnonKey)
+                    throw new Error(
+                      'SUPABASE_ANON_KEY environment variable is required',
+                    );
                   return invalidConfig.supabaseAnonKey;
                 case 'database.supabaseServiceKey':
+                  if (!invalidConfig.supabaseServiceKey)
+                    throw new Error(
+                      'SUPABASE_SERVICE_ROLE_KEY environment variable is required',
+                    );
                   return invalidConfig.supabaseServiceKey;
                 default:
-                  return undefined;
+                  throw new Error(`Configuration key ${key} not found`);
               }
             });
 
             const testService = new SupabaseService(configService);
 
             // Should throw when any required config is missing
-            expect(() => testService.onModuleInit()).toThrow(
-              'Supabase configuration is missing',
-            );
+            expect(() => testService.onModuleInit()).toThrow();
           },
         ),
         { numRuns: 50 },
