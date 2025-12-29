@@ -6,6 +6,7 @@ import { DatabaseModule } from './database/database.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { GameModule } from './modules/game/game.module';
 import { SocketModule } from './modules/sockets/socket.module';
+import { MatchmakingModule } from './modules/matchmaking/matchmaking.module';
 import databaseConfig from './config/database.config';
 import redisConfig from './config/redis.config';
 import socketConfig from './config/socket.config';
@@ -21,6 +22,7 @@ import socketConfig from './config/socket.config';
     AuthModule,
     GameModule,
     SocketModule,
+    MatchmakingModule,
   ],
   controllers: [AppController],
   providers: [AppService],
