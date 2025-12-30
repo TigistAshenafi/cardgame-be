@@ -5,10 +5,10 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
   app.enableCors({
-    origin: 'http://localhost:3001', // frontend URL
+    origin: 'http://localhost', // frontend URL
     credentials: true, // if sending cookies
   });
 
   await app.listen(3000);
 }
-void bootstrap();
+bootstrap();
