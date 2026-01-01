@@ -1,4 +1,11 @@
-import { IsString, IsNotEmpty, IsPhoneNumber, MinLength, MaxLength, IsObject } from 'class-validator';
+import {
+  IsString,
+  IsNotEmpty,
+  IsPhoneNumber,
+  MinLength,
+  MaxLength,
+  IsObject,
+} from 'class-validator';
 import type { DeviceFingerprint } from '../../../types';
 
 export class RegisterDto {

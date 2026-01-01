@@ -15,6 +15,10 @@ export const testConfig = {
 };
 
 // Helper function to create test tags for property tests
-export function createPropertyTestTag(featureName: string, propertyNumber: number, propertyText: string): string {
+export function createPropertyTestTag(
+  featureName: string,
+  propertyNumber: number,
+  propertyText: string,
+): string {
   return `Feature: ${featureName}, Property ${propertyNumber}: ${propertyText}`;
 }

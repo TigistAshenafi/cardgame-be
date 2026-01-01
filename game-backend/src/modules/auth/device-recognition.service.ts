@@ -1,14 +1,16 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { SupabaseService } from '../../database/supabase.service';
 import { DeviceFingerprint, DeviceVerification } from '../../types';
-import * as bcrypt from 'bcryptjs';
+import { DbDeviceFingerprint } from '../../types/database.types';
 import * as crypto from 'crypto';
 
 @Injectable()
 export class DeviceRecognitionService {
   constructor(private readonly supabaseService: SupabaseService) {}
 
-  generateFingerprint(browserData: any): DeviceFingerprint {
+  generateFingerprint(
+    browserData: Partial<DeviceFingerprint>,
+  ): DeviceFingerprint {
     return {
       userAgent: browserData.userAgent || '',
       screenResolution: browserData.screenResolution || '',
@@ -21,9 +23,12 @@ export class DeviceRecognitionService {
     };
   }
 
-  async validateDevice(fingerprint: DeviceFingerprint, userId?: string): Promise<DeviceVerification> {
+  async validateDevice(
+    fingerprint: DeviceFingerprint,
+    userId?: string,
+  ): Promise<DeviceVerification> {
     const client = this.supabaseService.getAdminClient();
-    
+
     // Create a consistent hash of the fingerprint
     const fingerprintHash = this.createFingerprintHash(fingerprint);
 
@@ -34,7 +39,9 @@ export class DeviceRecognitionService {
       .eq('fingerprint_hash', fingerprintHash);
 
     if (error) {
-      throw new BadRequestException(`Failed to validate device: ${error.message}`);
+      throw new BadRequestException(
+        `Failed to validate device: ${error.message}`,
+      );
     }
 
     // If no existing fingerprints, device is valid
@@ -45,9 +52,16 @@ export class DeviceRecognitionService {
       };
     }
 
+    const typedFingerprints = existingFingerprints as Pick<
+      DbDeviceFingerprint,
+      'user_id' | 'is_suspicious'
+    >[];
+
     // If userId is provided, check if fingerprint belongs to this user
     if (userId) {
-      const userFingerprint = existingFingerprints.find(fp => fp.user_id === userId);
+      const userFingerprint = typedFingerprints.find(
+        (fp) => fp.user_id === userId,
+      );
       if (userFingerprint) {
         return {
           isValid: true,
@@ -57,11 +71,12 @@ export class DeviceRecognitionService {
     }
 
     // Check for suspicious activity (multiple users with same fingerprint)
-    const uniqueUsers = new Set(existingFingerprints.map(fp => fp.user_id));
-    const isSuspicious = uniqueUsers.size > 1 || existingFingerprints.some(fp => fp.is_suspicious);
+    const uniqueUsers = new Set(typedFingerprints.map((fp) => fp.user_id));
+    const isSuspicious =
+      uniqueUsers.size > 1 || typedFingerprints.some((fp) => fp.is_suspicious);
 
     // If fingerprint is associated with different user(s), it's invalid for new registration
-    if (!userId && existingFingerprints.length > 0) {
+    if (!userId && typedFingerprints.length > 0) {
       return {
         isValid: false,
         isSuspicious: true,
@@ -76,7 +91,10 @@ export class DeviceRecognitionService {
     };
   }
 
-  async flagSuspiciousActivity(fingerprint: DeviceFingerprint, reason?: string): Promise<void> {
+  async flagSuspiciousActivity(
+    fingerprint: DeviceFingerprint,
+    reason?: string,
+  ): Promise<void> {
     const client = this.supabaseService.getAdminClient();
     const fingerprintHash = this.createFingerprintHash(fingerprint);
 
@@ -87,17 +105,24 @@ export class DeviceRecognitionService {
       .eq('fingerprint_hash', fingerprintHash);
 
     if (error) {
-      throw new BadRequestException(`Failed to flag suspicious activity: ${error.message}`);
+      throw new BadRequestException(
+        `Failed to flag suspicious activity: ${error.message}`,
+      );
     }
 
     // Log the suspicious activity (in a real app, you might want a separate audit log table)
-    console.warn(`Suspicious device activity flagged: ${reason || 'Unknown reason'}`, {
-      fingerprintHash,
-      timestamp: new Date().toISOString(),
-    });
+    console.warn(
+      `Suspicious device activity flagged: ${reason || 'Unknown reason'}`,
+      {
+        fingerprintHash,
+        timestamp: new Date().toISOString(),
+      },
+    );
   }
 
-  async getDeviceFingerprintsByUser(userId: string): Promise<DeviceFingerprint[]> {
+  async getDeviceFingerprintsByUser(
+    userId: string,
+  ): Promise<DeviceFingerprint[]> {
     const client = this.supabaseService.getAdminClient();
 
     const { data: fingerprints, error } = await client
@@ -106,10 +131,19 @@ export class DeviceRecognitionService {
       .eq('user_id', userId);
 
     if (error) {
-      throw new BadRequestException(`Failed to get device fingerprints: ${error.message}`);
+      throw new BadRequestException(
+        `Failed to get device fingerprints: ${error.message}`,
+      );
     }
 
-    return fingerprints?.map(fp => fp.fingerprint_data) || [];
+    if (!fingerprints) {
+      return [];
+    }
+
+    return fingerprints.map(
+      (fp: Pick<DbDeviceFingerprint, 'fingerprint_data'>) =>
+        fp.fingerprint_data,
+    );
   }
 
   private createFingerprintHash(fingerprint: DeviceFingerprint): string {
@@ -136,13 +170,22 @@ export class DeviceRecognitionService {
     const riskFactors: string[] = [];
 
     // Check for common bot/automation indicators
-    if (!fingerprint.userAgent || fingerprint.userAgent.trim() === '' || fingerprint.userAgent.includes('bot') || fingerprint.userAgent.includes('crawler')) {
+    if (
+      !fingerprint.userAgent ||
+      fingerprint.userAgent.trim() === '' ||
+      fingerprint.userAgent.includes('bot') ||
+      fingerprint.userAgent.includes('crawler')
+    ) {
       riskScore += 30;
       riskFactors.push('Suspicious user agent');
     }
 
     // Check for missing or suspicious canvas fingerprint
-    if (!fingerprint.canvasFingerprint || fingerprint.canvasFingerprint.trim() === '' || fingerprint.canvasFingerprint.trim().length < 10) {
+    if (
+      !fingerprint.canvasFingerprint ||
+      fingerprint.canvasFingerprint.trim() === '' ||
+      fingerprint.canvasFingerprint.trim().length < 10
+    ) {
       riskScore += 20;
       riskFactors.push('Missing or invalid canvas fingerprint');
     }
@@ -154,7 +197,11 @@ export class DeviceRecognitionService {
     }
 
     // Check for suspicious screen resolution
-    if (!fingerprint.screenResolution || fingerprint.screenResolution.trim() === '' || fingerprint.screenResolution === '0x0') {
+    if (
+      !fingerprint.screenResolution ||
+      fingerprint.screenResolution.trim() === '' ||
+      fingerprint.screenResolution === '0x0'
+    ) {
       riskScore += 10;
       riskFactors.push('Invalid screen resolution');
     }

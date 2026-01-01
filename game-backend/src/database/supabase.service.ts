@@ -1,14 +1,12 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
-/* eslint-disable @typescript-eslint/no-unsafe-argument */
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { SupabaseResponse } from '../types/database.types';
 
 @Injectable()
 export class SupabaseService implements OnModuleInit {
-  private supabase: SupabaseClient;
-  private adminSupabase: SupabaseClient;
+  private supabase: SupabaseClient<any>;
+  private adminSupabase: SupabaseClient<any>;
 
   constructor(private configService: ConfigService) {}
 
@@ -24,23 +22,29 @@ export class SupabaseService implements OnModuleInit {
     );
 
     // Client for user operations (with RLS)
-    this.supabase = createClient(supabaseUrl, supabaseAnonKey);
+    this.supabase = createClient(
+      supabaseUrl,
+      supabaseAnonKey,
+    ) as SupabaseClient<any>;
 
     // Admin client for service operations (bypasses RLS)
-    this.adminSupabase = createClient(supabaseUrl, supabaseServiceKey);
+    this.adminSupabase = createClient(
+      supabaseUrl,
+      supabaseServiceKey,
+    ) as SupabaseClient<any>;
   }
 
-  getClient(): SupabaseClient {
+  getClient(): SupabaseClient<any> {
     return this.supabase;
   }
 
-  getAdminClient(): SupabaseClient {
+  getAdminClient(): SupabaseClient<any> {
     return this.adminSupabase;
   }
 
   // Helper method to execute queries with error handling
   async executeQuery<T>(
-    query: Promise<{ data: T | null; error: any }>,
+    query: Promise<SupabaseResponse<T>>,
     errorMessage: string = 'Database operation failed',
   ): Promise<T> {
     const { data, error } = await query;
@@ -55,7 +59,7 @@ export class SupabaseService implements OnModuleInit {
 
   // Helper method for transactions
   async executeTransaction<T>(
-    operations: ((client: SupabaseClient) => Promise<any>)[],
+    operations: ((client: SupabaseClient<any>) => Promise<T>)[],
   ): Promise<T[]> {
     const results: T[] = [];
     // Note: Supabase doesn't have native transaction support
@@ -66,7 +70,9 @@ export class SupabaseService implements OnModuleInit {
         results.push(result);
       } catch (error) {
         // In a real transaction, we would rollback here
-        throw new Error(`Transaction failed: ${error.message}`);
+        const errorMessage =
+          error instanceof Error ? error.message : 'Unknown error';
+        throw new Error(`Transaction failed: ${errorMessage}`);
       }
     }
 

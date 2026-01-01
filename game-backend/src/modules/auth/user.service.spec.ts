@@ -1,14 +1,15 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { UserService } from './user.service';
 import { SupabaseService } from '../../database/supabase.service';
-import { ConflictException, BadRequestException } from '@nestjs/common';
-import * as fc from 'fast-check';
-import { createPropertyTestTag } from '../../test-setup';
+import { ConflictException } from '@nestjs/common';
 import type { DeviceFingerprint } from '../../types';
 
 describe('UserService', () => {
   let service: UserService;
-  let mockSupabaseService: any;
+  let mockSupabaseService: {
+    getAdminClient: jest.Mock;
+    getClient: jest.Mock;
+  };
 
   beforeEach(async () => {
     // Create a comprehensive mock for SupabaseService
@@ -71,8 +72,8 @@ describe('UserService', () => {
           'existinguser',
           '+1234567890',
           'password123',
-          mockDeviceFingerprint
-        )
+          mockDeviceFingerprint,
+        ),
       ).rejects.toThrow(ConflictException);
     });
 
@@ -85,7 +86,7 @@ describe('UserService', () => {
                 user: {
                   id: 'new-user-id',
                   phone: '+1234567890',
-                }
+                },
               },
               error: null,
             }),
@@ -129,7 +130,7 @@ describe('UserService', () => {
         'newuser',
         '+1234567890',
         'password123',
-        mockDeviceFingerprint
+        mockDeviceFingerprint,
       );
 
       expect(result.success).toBe(true);
@@ -176,7 +177,9 @@ describe('UserService', () => {
         from: jest.fn().mockReturnValue({
           select: jest.fn().mockReturnThis(),
           eq: jest.fn().mockReturnThis(),
-          single: jest.fn().mockResolvedValue({ data: null, error: { code: 'PGRST116' } }),
+          single: jest
+            .fn()
+            .mockResolvedValue({ data: null, error: { code: 'PGRST116' } }),
         }),
       };
 
@@ -289,7 +292,7 @@ describe('UserService', () => {
       mockSupabaseService.getAdminClient.mockReturnValue(mockClient);
 
       await expect(
-        service.updateTokenBalance(userId, newBalance)
+        service.updateTokenBalance(userId, newBalance),
       ).resolves.not.toThrow();
 
       expect(mockClient.from).toHaveBeenCalledWith('user_profiles');
@@ -310,7 +313,7 @@ describe('UserService', () => {
       mockSupabaseService.getAdminClient.mockReturnValue(mockClient);
 
       await expect(
-        service.updateKycStatus(userId, status, documentUrl)
+        service.updateKycStatus(userId, status, documentUrl),
       ).resolves.not.toThrow();
 
       expect(mockClient.from).toHaveBeenCalledWith('user_profiles');

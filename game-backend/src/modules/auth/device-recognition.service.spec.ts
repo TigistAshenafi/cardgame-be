@@ -40,45 +40,69 @@ describe('DeviceRecognitionService', () => {
   });
 
   describe('Device Fingerprint Properties', () => {
-    it(createPropertyTestTag('multiplayer-card-game', 2, 'Device fingerprint capture'), () => {
-      fc.assert(
-        fc.property(
-          fc.record({
-            userAgent: fc.string({ minLength: 10, maxLength: 200 }),
-            screenResolution: fc.string().map(() => {
-              const width = fc.sample(fc.integer({ min: 800, max: 3840 }), 1)[0];
-              const height = fc.sample(fc.integer({ min: 600, max: 2160 }), 1)[0];
-              return `${width}x${height}`;
+    it(
+      createPropertyTestTag(
+        'multiplayer-card-game',
+        2,
+        'Device fingerprint capture',
+      ),
+      () => {
+        fc.assert(
+          fc.property(
+            fc.record({
+              userAgent: fc.string({ minLength: 10, maxLength: 200 }),
+              screenResolution: fc.string().map(() => {
+                const width = fc.sample(
+                  fc.integer({ min: 800, max: 3840 }),
+                  1,
+                )[0];
+                const height = fc.sample(
+                  fc.integer({ min: 600, max: 2160 }),
+                  1,
+                )[0];
+                return `${width}x${height}`;
+              }),
+              timezone: fc.constantFrom(
+                'UTC',
+                'America/New_York',
+                'Europe/London',
+                'Asia/Tokyo',
+              ),
+              language: fc.constantFrom('en-US', 'en-GB', 'es-ES', 'fr-FR'),
+              platform: fc.constantFrom('Win32', 'MacIntel', 'Linux x86_64'),
+              webglRenderer: fc.string({ minLength: 10, maxLength: 100 }),
+              canvasFingerprint: fc.string({ minLength: 32, maxLength: 64 }),
+              audioFingerprint: fc.string({ minLength: 32, maxLength: 64 }),
             }),
-            timezone: fc.constantFrom('UTC', 'America/New_York', 'Europe/London', 'Asia/Tokyo'),
-            language: fc.constantFrom('en-US', 'en-GB', 'es-ES', 'fr-FR'),
-            platform: fc.constantFrom('Win32', 'MacIntel', 'Linux x86_64'),
-            webglRenderer: fc.string({ minLength: 10, maxLength: 100 }),
-            canvasFingerprint: fc.string({ minLength: 32, maxLength: 64 }),
-            audioFingerprint: fc.string({ minLength: 32, maxLength: 64 }),
-          }),
-          (browserData) => {
-            // Property: For any browser data, generateFingerprint should create a valid DeviceFingerprint
-            const fingerprint = service.generateFingerprint(browserData);
+            (browserData) => {
+              // Property: For any browser data, generateFingerprint should create a valid DeviceFingerprint
+              const fingerprint = service.generateFingerprint(browserData);
 
-            // Verify all required fields are present
-            expect(fingerprint.userAgent).toBe(browserData.userAgent);
-            expect(fingerprint.screenResolution).toBe(browserData.screenResolution);
-            expect(fingerprint.timezone).toBe(browserData.timezone);
-            expect(fingerprint.language).toBe(browserData.language);
-            expect(fingerprint.platform).toBe(browserData.platform);
-            expect(fingerprint.webglRenderer).toBe(browserData.webglRenderer);
-            expect(fingerprint.canvasFingerprint).toBe(browserData.canvasFingerprint);
-            expect(fingerprint.audioFingerprint).toBe(browserData.audioFingerprint);
+              // Verify all required fields are present
+              expect(fingerprint.userAgent).toBe(browserData.userAgent);
+              expect(fingerprint.screenResolution).toBe(
+                browserData.screenResolution,
+              );
+              expect(fingerprint.timezone).toBe(browserData.timezone);
+              expect(fingerprint.language).toBe(browserData.language);
+              expect(fingerprint.platform).toBe(browserData.platform);
+              expect(fingerprint.webglRenderer).toBe(browserData.webglRenderer);
+              expect(fingerprint.canvasFingerprint).toBe(
+                browserData.canvasFingerprint,
+              );
+              expect(fingerprint.audioFingerprint).toBe(
+                browserData.audioFingerprint,
+              );
 
-            // Verify the fingerprint is a valid DeviceFingerprint object
-            expect(typeof fingerprint).toBe('object');
-            expect(fingerprint).not.toBeNull();
-          }
-        ),
-        { numRuns: 100 }
-      );
-    });
+              // Verify the fingerprint is a valid DeviceFingerprint object
+              expect(typeof fingerprint).toBe('object');
+              expect(fingerprint).not.toBeNull();
+            },
+          ),
+          { numRuns: 100 },
+        );
+      },
+    );
 
     it('should handle missing browser data gracefully', () => {
       const incompleteBrowserData = {
@@ -121,7 +145,9 @@ describe('DeviceRecognitionService', () => {
 
       expect(result.isValid).toBe(true);
       expect(result.isSuspicious).toBe(false);
-      expect(mockSupabaseClient.from).toHaveBeenCalledWith('device_fingerprints');
+      expect(mockSupabaseClient.from).toHaveBeenCalledWith(
+        'device_fingerprints',
+      );
     });
 
     it('should detect duplicate device fingerprints', async () => {
@@ -150,7 +176,9 @@ describe('DeviceRecognitionService', () => {
 
       expect(result.isValid).toBe(false);
       expect(result.isSuspicious).toBe(true);
-      expect(result.reason).toContain('already associated with another account');
+      expect(result.reason).toContain(
+        'already associated with another account',
+      );
     });
 
     it('should analyze device risk correctly', async () => {
@@ -162,7 +190,8 @@ describe('DeviceRecognitionService', () => {
       mockSupabaseClient.from.mockReturnValue(mockQuery);
 
       const normalFingerprint: DeviceFingerprint = {
-        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        userAgent:
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
         screenResolution: '1920x1080',
         timezone: 'UTC',
         language: 'en-US',
@@ -197,15 +226,23 @@ describe('DeviceRecognitionService', () => {
         audioFingerprint: 'audio_fp_67890',
       };
 
-      const riskAnalysis = await service.analyzeDeviceRisk(suspiciousFingerprint);
+      const riskAnalysis = await service.analyzeDeviceRisk(
+        suspiciousFingerprint,
+      );
 
       expect(riskAnalysis.riskScore).toBeGreaterThan(50);
       expect(riskAnalysis.riskFactors.length).toBeGreaterThan(0);
       expect(riskAnalysis.riskFactors).toContain('Suspicious user agent');
       expect(riskAnalysis.riskFactors).toContain('Invalid screen resolution');
-      expect(riskAnalysis.riskFactors).toContain('Missing timezone information');
-      expect(riskAnalysis.riskFactors).toContain('Missing WebGL renderer information');
-      expect(riskAnalysis.riskFactors).toContain('Missing or invalid canvas fingerprint');
+      expect(riskAnalysis.riskFactors).toContain(
+        'Missing timezone information',
+      );
+      expect(riskAnalysis.riskFactors).toContain(
+        'Missing WebGL renderer information',
+      );
+      expect(riskAnalysis.riskFactors).toContain(
+        'Missing or invalid canvas fingerprint',
+      );
     });
 
     it('should flag suspicious activity', async () => {
@@ -227,10 +264,16 @@ describe('DeviceRecognitionService', () => {
       };
       mockSupabaseClient.from.mockReturnValue(mockUpdateQuery);
 
-      await expect(service.flagSuspiciousActivity(testFingerprint, 'Test reason')).resolves.not.toThrow();
+      await expect(
+        service.flagSuspiciousActivity(testFingerprint, 'Test reason'),
+      ).resolves.not.toThrow();
 
-      expect(mockSupabaseClient.from).toHaveBeenCalledWith('device_fingerprints');
-      expect(mockUpdateQuery.update).toHaveBeenCalledWith({ is_suspicious: true });
+      expect(mockSupabaseClient.from).toHaveBeenCalledWith(
+        'device_fingerprints',
+      );
+      expect(mockUpdateQuery.update).toHaveBeenCalledWith({
+        is_suspicious: true,
+      });
     });
   });
 
@@ -258,86 +301,106 @@ describe('DeviceRecognitionService', () => {
 
       console.log('Risk analysis result:', riskAnalysis);
       console.log('User agent trim:', `"${testFingerprint.userAgent.trim()}"`);
-      console.log('WebGL renderer trim:', `"${testFingerprint.webglRenderer.trim()}"`);
-      console.log('Canvas fingerprint:', `"${testFingerprint.canvasFingerprint}"`);
+      console.log(
+        'WebGL renderer trim:',
+        `"${testFingerprint.webglRenderer.trim()}"`,
+      );
+      console.log(
+        'Canvas fingerprint:',
+        `"${testFingerprint.canvasFingerprint}"`,
+      );
 
       // This should have 3 risk factors: userAgent (whitespace), webglRenderer (whitespace), canvasFingerprint (empty)
       expect(riskAnalysis.riskFactors.length).toBe(3);
     });
 
-    it(createPropertyTestTag('multiplayer-card-game', 4, 'Device fingerprint fraud prevention'), () => {
-      // Test specific risk scenarios instead of complex property testing
-      const testCases = [
-        {
-          name: 'Normal device',
-          browserData: {
-            userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-            screenResolution: '1920x1080',
-            timezone: 'UTC',
-            language: 'en-US',
-            platform: 'Win32',
-            webglRenderer: 'ANGLE (Intel, Intel(R) HD Graphics)',
-            canvasFingerprint: 'canvas_fingerprint_data_12345678901234567890',
-            audioFingerprint: 'audio_fingerprint_data_12345678901234567890',
+    it(
+      createPropertyTestTag(
+        'multiplayer-card-game',
+        4,
+        'Device fingerprint fraud prevention',
+      ),
+      () => {
+        // Test specific risk scenarios instead of complex property testing
+        const testCases = [
+          {
+            name: 'Normal device',
+            browserData: {
+              userAgent:
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+              screenResolution: '1920x1080',
+              timezone: 'UTC',
+              language: 'en-US',
+              platform: 'Win32',
+              webglRenderer: 'ANGLE (Intel, Intel(R) HD Graphics)',
+              canvasFingerprint: 'canvas_fingerprint_data_12345678901234567890',
+              audioFingerprint: 'audio_fingerprint_data_12345678901234567890',
+            },
+            expectedRiskFactors: 0,
+            expectedHighRisk: false,
           },
-          expectedRiskFactors: 0,
-          expectedHighRisk: false,
-        },
-        {
-          name: 'Bot user agent',
-          browserData: {
-            userAgent: 'bot-crawler-v1.0',
-            screenResolution: '1920x1080',
-            timezone: 'UTC',
-            language: 'en-US',
-            platform: 'Win32',
-            webglRenderer: 'ANGLE (Intel, Intel(R) HD Graphics)',
-            canvasFingerprint: 'canvas_fingerprint_data_12345678901234567890',
-            audioFingerprint: 'audio_fingerprint_data_12345678901234567890',
+          {
+            name: 'Bot user agent',
+            browserData: {
+              userAgent: 'bot-crawler-v1.0',
+              screenResolution: '1920x1080',
+              timezone: 'UTC',
+              language: 'en-US',
+              platform: 'Win32',
+              webglRenderer: 'ANGLE (Intel, Intel(R) HD Graphics)',
+              canvasFingerprint: 'canvas_fingerprint_data_12345678901234567890',
+              audioFingerprint: 'audio_fingerprint_data_12345678901234567890',
+            },
+            expectedRiskFactors: 1,
+            expectedHighRisk: false,
           },
-          expectedRiskFactors: 1,
-          expectedHighRisk: false,
-        },
-        {
-          name: 'Multiple risk factors',
-          browserData: {
-            userAgent: 'bot-crawler-v1.0',
-            screenResolution: '0x0',
-            timezone: '',
-            language: 'en-US',
-            platform: 'Win32',
-            webglRenderer: '',
-            canvasFingerprint: 'short',
-            audioFingerprint: 'audio_fingerprint_data_12345678901234567890',
+          {
+            name: 'Multiple risk factors',
+            browserData: {
+              userAgent: 'bot-crawler-v1.0',
+              screenResolution: '0x0',
+              timezone: '',
+              language: 'en-US',
+              platform: 'Win32',
+              webglRenderer: '',
+              canvasFingerprint: 'short',
+              audioFingerprint: 'audio_fingerprint_data_12345678901234567890',
+            },
+            expectedRiskFactors: 5,
+            expectedHighRisk: true,
           },
-          expectedRiskFactors: 5,
-          expectedHighRisk: true,
-        },
-      ];
+        ];
 
-      return Promise.all(testCases.map(async (testCase) => {
-        const fingerprint = service.generateFingerprint(testCase.browserData);
+        return Promise.all(
+          testCases.map(async (testCase) => {
+            const fingerprint = service.generateFingerprint(
+              testCase.browserData,
+            );
 
-        // Mock validateDevice to return non-suspicious initially
-        const mockQuery = {
-          select: jest.fn().mockReturnThis(),
-          eq: jest.fn().mockResolvedValue({ data: [], error: null }),
-        };
-        mockSupabaseClient.from.mockReturnValue(mockQuery);
+            // Mock validateDevice to return non-suspicious initially
+            const mockQuery = {
+              select: jest.fn().mockReturnThis(),
+              eq: jest.fn().mockResolvedValue({ data: [], error: null }),
+            };
+            mockSupabaseClient.from.mockReturnValue(mockQuery);
 
-        const riskAnalysis = await service.analyzeDeviceRisk(fingerprint);
+            const riskAnalysis = await service.analyzeDeviceRisk(fingerprint);
 
-        // Verify risk analysis properties
-        expect(riskAnalysis.riskScore).toBeGreaterThanOrEqual(0);
-        expect(riskAnalysis.riskScore).toBeLessThanOrEqual(100);
-        expect(Array.isArray(riskAnalysis.riskFactors)).toBe(true);
-        expect(riskAnalysis.riskFactors.length).toBe(testCase.expectedRiskFactors);
+            // Verify risk analysis properties
+            expect(riskAnalysis.riskScore).toBeGreaterThanOrEqual(0);
+            expect(riskAnalysis.riskScore).toBeLessThanOrEqual(100);
+            expect(Array.isArray(riskAnalysis.riskFactors)).toBe(true);
+            expect(riskAnalysis.riskFactors.length).toBe(
+              testCase.expectedRiskFactors,
+            );
 
-        if (testCase.expectedHighRisk) {
-          expect(riskAnalysis.riskScore).toBeGreaterThan(50);
-        }
-      }));
-    });
+            if (testCase.expectedHighRisk) {
+              expect(riskAnalysis.riskScore).toBeGreaterThan(50);
+            }
+          }),
+        );
+      },
+    );
 
     it('should detect multiple users with same fingerprint', async () => {
       const testFingerprint: DeviceFingerprint = {
@@ -368,7 +431,9 @@ describe('DeviceRecognitionService', () => {
 
       expect(result.isValid).toBe(false);
       expect(result.isSuspicious).toBe(true);
-      expect(result.reason).toContain('already associated with another account');
+      expect(result.reason).toContain(
+        'already associated with another account',
+      );
     });
 
     it('should allow same user to use their registered device', async () => {
@@ -401,48 +466,65 @@ describe('DeviceRecognitionService', () => {
       expect(result.isSuspicious).toBe(false);
     });
 
-    it(createPropertyTestTag('multiplayer-card-game', 5, 'Device fingerprint persistence'), async () => {
-      // Test specific persistence scenarios
-      const testUserId = 'test-user-12345';
-      const testFingerprint = {
-        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-        screenResolution: '1920x1080',
-        timezone: 'UTC',
-        language: 'en-US',
-        platform: 'Win32',
-        webglRenderer: 'ANGLE (Intel, Intel(R) HD Graphics)',
-        canvasFingerprint: 'canvas_fingerprint_data_12345678901234567890',
-        audioFingerprint: 'audio_fingerprint_data_12345678901234567890',
-      };
+    it(
+      createPropertyTestTag(
+        'multiplayer-card-game',
+        5,
+        'Device fingerprint persistence',
+      ),
+      async () => {
+        // Test specific persistence scenarios
+        const testUserId = 'test-user-12345';
+        const testFingerprint = {
+          userAgent:
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          screenResolution: '1920x1080',
+          timezone: 'UTC',
+          language: 'en-US',
+          platform: 'Win32',
+          webglRenderer: 'ANGLE (Intel, Intel(R) HD Graphics)',
+          canvasFingerprint: 'canvas_fingerprint_data_12345678901234567890',
+          audioFingerprint: 'audio_fingerprint_data_12345678901234567890',
+        };
 
-      const fingerprint = service.generateFingerprint(testFingerprint);
+        const fingerprint = service.generateFingerprint(testFingerprint);
 
-      // Mock successful fingerprint retrieval
-      const mockQuery = {
-        select: jest.fn().mockReturnThis(),
-        eq: jest.fn().mockResolvedValue({
-          data: [{ fingerprint_data: fingerprint }],
-          error: null,
-        }),
-      };
-      mockSupabaseClient.from.mockReturnValue(mockQuery);
+        // Mock successful fingerprint retrieval
+        const mockQuery = {
+          select: jest.fn().mockReturnThis(),
+          eq: jest.fn().mockResolvedValue({
+            data: [{ fingerprint_data: fingerprint }],
+            error: null,
+          }),
+        };
+        mockSupabaseClient.from.mockReturnValue(mockQuery);
 
-      const retrievedFingerprints = await service.getDeviceFingerprintsByUser(testUserId);
+        const retrievedFingerprints =
+          await service.getDeviceFingerprintsByUser(testUserId);
 
-      // Verify fingerprint persistence
-      expect(Array.isArray(retrievedFingerprints)).toBe(true);
-      expect(retrievedFingerprints.length).toBe(1);
-      expect(retrievedFingerprints[0]).toEqual(fingerprint);
+        // Verify fingerprint persistence
+        expect(Array.isArray(retrievedFingerprints)).toBe(true);
+        expect(retrievedFingerprints.length).toBe(1);
+        expect(retrievedFingerprints[0]).toEqual(fingerprint);
 
-      // Verify all fingerprint properties are preserved
-      expect(retrievedFingerprints[0].userAgent).toBe(fingerprint.userAgent);
-      expect(retrievedFingerprints[0].screenResolution).toBe(fingerprint.screenResolution);
-      expect(retrievedFingerprints[0].timezone).toBe(fingerprint.timezone);
-      expect(retrievedFingerprints[0].language).toBe(fingerprint.language);
-      expect(retrievedFingerprints[0].platform).toBe(fingerprint.platform);
-      expect(retrievedFingerprints[0].webglRenderer).toBe(fingerprint.webglRenderer);
-      expect(retrievedFingerprints[0].canvasFingerprint).toBe(fingerprint.canvasFingerprint);
-      expect(retrievedFingerprints[0].audioFingerprint).toBe(fingerprint.audioFingerprint);
-    });
+        // Verify all fingerprint properties are preserved
+        expect(retrievedFingerprints[0].userAgent).toBe(fingerprint.userAgent);
+        expect(retrievedFingerprints[0].screenResolution).toBe(
+          fingerprint.screenResolution,
+        );
+        expect(retrievedFingerprints[0].timezone).toBe(fingerprint.timezone);
+        expect(retrievedFingerprints[0].language).toBe(fingerprint.language);
+        expect(retrievedFingerprints[0].platform).toBe(fingerprint.platform);
+        expect(retrievedFingerprints[0].webglRenderer).toBe(
+          fingerprint.webglRenderer,
+        );
+        expect(retrievedFingerprints[0].canvasFingerprint).toBe(
+          fingerprint.canvasFingerprint,
+        );
+        expect(retrievedFingerprints[0].audioFingerprint).toBe(
+          fingerprint.audioFingerprint,
+        );
+      },
+    );
   });
 });
