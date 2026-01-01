@@ -14,6 +14,8 @@ export class CloudflareService {
   private readonly secretKey: string;
   private readonly verifyUrl =
     'https://challenges.cloudflare.com/turnstile/v0/siteverify';
+  private readonly verifyUrl =
+    'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 
   constructor(private readonly configService: ConfigService) {
     this.secretKey =

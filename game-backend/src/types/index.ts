@@ -184,6 +184,12 @@ export interface ServerToClientEvents {
   roundComplete: (round: GameRound) => void;
   matchComplete: (match: Match) => void;
   disconnectionTimer: (timer: DisconnectionTimer) => void;
+  reconnectionPrompt: (data: {
+    userId: string;
+    matchId: string;
+    attempt: number;
+    maxAttempts: number;
+  }) => void;
   error: (error: string) => void;
   connected: (data: { userId: string; username: string }) => void;
   gameStateSync: (data: {
