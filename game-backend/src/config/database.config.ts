@@ -8,13 +8,15 @@ export default registerAs('database', () => {
   if (!supabaseUrl) {
     throw new Error('SUPABASE_URL environment variable is required');
   }
-  
+
   if (!supabaseAnonKey) {
     throw new Error('SUPABASE_ANON_KEY environment variable is required');
   }
-  
+
   if (!supabaseServiceKey) {
-    throw new Error('SUPABASE_SERVICE_ROLE_KEY environment variable is required');
+    throw new Error(
+      'SUPABASE_SERVICE_ROLE_KEY environment variable is required',
+    );
   }
 
   return {

@@ -4,21 +4,16 @@ import { AuthService } from './auth.service';
 import { UserService } from './user.service';
 import { DeviceRecognitionService } from './device-recognition.service';
 import { CloudflareService } from './cloudflare.service';
-import * as fc from 'fast-check';
 import { createPropertyTestTag } from '../../test-setup';
-import type { User, DeviceFingerprint } from '../../types';
+import type { User, DeviceFingerprint, AuthResult } from '../../types';
 
 describe('AuthService', () => {
   let service: AuthService;
-  let userService: UserService;
-  let deviceRecognitionService: DeviceRecognitionService;
-  let cloudflareService: CloudflareService;
-  let jwtService: JwtService;
 
   const mockUserService = {
     createUser: jest.fn(),
+    signInUser: jest.fn(),
     findUserByPhoneNumber: jest.fn(),
-    validatePassword: jest.fn(),
   };
 
   const mockDeviceRecognitionService = {
@@ -60,10 +55,6 @@ describe('AuthService', () => {
     }).compile();
 
     service = module.get<AuthService>(AuthService);
-    userService = module.get<UserService>(UserService);
-    deviceRecognitionService = module.get<DeviceRecognitionService>(DeviceRecognitionService);
-    cloudflareService = module.get<CloudflareService>(CloudflareService);
-    jwtService = module.get<JwtService>(JwtService);
   });
 
   beforeEach(() => {
@@ -71,89 +62,106 @@ describe('AuthService', () => {
   });
 
   describe('User Registration Properties', () => {
-    it(createPropertyTestTag('multiplayer-card-game', 1, 'Valid registration creates account'), async () => {
-      // Property: For any valid user credentials, registration should successfully create account
-      
-      // Use a simple, deterministic test case
-      const validCredentials = {
-        username: 'testuser123',
-        phoneNumber: '+1234567890',
-        password: 'Password123!',
-        cloudflareToken: 'cf_token_valid_12345',
-      };
-      
-      // Mock successful Cloudflare verification
-      mockCloudflareService.verifyTurnstileToken.mockResolvedValue(true);
-      
-      // Mock successful device validation
-      mockDeviceRecognitionService.validateDevice.mockResolvedValue({
-        isValid: true,
-        isSuspicious: false,
-      });
-      
-      // Mock low risk analysis
-      mockDeviceRecognitionService.analyzeDeviceRisk.mockResolvedValue({
-        riskScore: 10,
-        riskFactors: [],
-      });
-      
-      // Mock successful user creation
-      mockUserService.createUser.mockImplementation(async (username, phoneNumber) => ({
-        id: 'test-user-id',
-        username,
-        phoneNumber,
-        tokenBalance: 0,
-        kycStatus: 'pending' as const,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      }));
-      
-      // Mock JWT token generation
-      mockJwtService.sign.mockReturnValue('mock-jwt-token');
-      
-      const deviceFingerprint = {
-        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-        screenResolution: '1920x1080',
-        timezone: 'UTC',
-        language: 'en-US',
-        platform: 'Win32',
-        webglRenderer: 'ANGLE (Intel, Intel(R) HD Graphics)',
-        canvasFingerprint: 'canvas_fp_12345',
-        audioFingerprint: 'audio_fp_67890',
-      };
-      
-      const result = await service.register({
-        username: validCredentials.username,
-        phoneNumber: validCredentials.phoneNumber,
-        password: validCredentials.password,
-        deviceFingerprint,
-        cloudflareToken: validCredentials.cloudflareToken,
-      });
-      
-      // Assertions
-      expect(result.success).toBe(true);
-      expect(result.user?.username).toBe(validCredentials.username);
-      expect(result.user?.phoneNumber).toBe(validCredentials.phoneNumber);
-      expect(result.user?.tokenBalance).toBe(0);
-      expect(result.user?.kycStatus).toBe('pending');
-      expect(result.token).toBe('mock-jwt-token');
-      expect(result.error).toBeUndefined();
-      
-      // Verify all services were called correctly
-      expect(mockCloudflareService.verifyTurnstileToken).toHaveBeenCalledWith(
-        validCredentials.cloudflareToken,
-        undefined
-      );
-      expect(mockDeviceRecognitionService.validateDevice).toHaveBeenCalledWith(
-        deviceFingerprint
-      );
-      expect(mockUserService.createUser).toHaveBeenCalledWith(
-        validCredentials.username,
-        validCredentials.phoneNumber,
-        validCredentials.password,
-        deviceFingerprint
-      );
-    });
+    it(
+      createPropertyTestTag(
+        'multiplayer-card-game',
+        1,
+        'Valid registration creates account',
+      ),
+      async () => {
+        // Property: For any valid user credentials, registration should successfully create account
+
+        // Use a simple, deterministic test case
+        const validCredentials = {
+          username: 'testuser123',
+          phoneNumber: '+1234567890',
+          password: 'Password123!',
+          cloudflareToken: 'cf_token_valid_12345',
+        };
+
+        // Mock successful Cloudflare verification
+        mockCloudflareService.verifyTurnstileToken.mockResolvedValue(true);
+
+        // Mock successful device validation
+        mockDeviceRecognitionService.validateDevice.mockResolvedValue({
+          isValid: true,
+          isSuspicious: false,
+        });
+
+        // Mock low risk analysis
+        mockDeviceRecognitionService.analyzeDeviceRisk.mockResolvedValue({
+          riskScore: 10,
+          riskFactors: [],
+        });
+
+        // Mock successful user creation
+        const mockUser: User = {
+          id: 'test-user-id',
+          username: validCredentials.username,
+          phoneNumber: validCredentials.phoneNumber,
+          tokenBalance: 0,
+          kycStatus: 'pending' as const,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+
+        const mockAuthResult: AuthResult = {
+          success: true,
+          user: mockUser,
+          token: undefined,
+        };
+
+        mockUserService.createUser.mockResolvedValue(mockAuthResult);
+
+        // Mock JWT token generation
+        mockJwtService.sign.mockReturnValue('mock-jwt-token');
+
+        const deviceFingerprint: DeviceFingerprint = {
+          userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+          screenResolution: '1920x1080',
+          timezone: 'UTC',
+          language: 'en-US',
+          platform: 'Win32',
+          webglRenderer: 'ANGLE (Intel, Intel(R) HD Graphics)',
+          canvasFingerprint: 'canvas_fp_12345',
+          audioFingerprint: 'audio_fp_67890',
+        };
+
+        const result = await service.register({
+          username: validCredentials.username,
+          phoneNumber: validCredentials.phoneNumber,
+          password: validCredentials.password,
+          deviceFingerprint,
+          cloudflareToken: validCredentials.cloudflareToken,
+        });
+
+        // Assertions
+        expect(result.success).toBe(true);
+        expect(result.user?.username).toBe(validCredentials.username);
+        expect(result.user?.phoneNumber).toBe(validCredentials.phoneNumber);
+        expect(result.user?.tokenBalance).toBe(0);
+        expect(result.user?.kycStatus).toBe('pending');
+        expect(result.token).toBe('mock-jwt-token');
+        expect(result.error).toBeUndefined();
+
+        // Verify all services were called correctly
+        expect(mockCloudflareService.verifyTurnstileToken).toHaveBeenCalledWith(
+          validCredentials.cloudflareToken,
+          undefined,
+        );
+
+        expect(
+          mockDeviceRecognitionService.validateDevice,
+        ).toHaveBeenCalledWith(deviceFingerprint);
+
+        expect(mockUserService.createUser).toHaveBeenCalledWith(
+          validCredentials.username,
+          validCredentials.phoneNumber,
+          validCredentials.password,
+          deviceFingerprint,
+        );
+      },
+    );
 
     it('should reject registration when Cloudflare verification fails', async () => {
       const validCredentials = {
@@ -180,7 +188,9 @@ describe('AuthService', () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('Bot verification failed. Please try again.');
-      expect(mockDeviceRecognitionService.validateDevice).not.toHaveBeenCalled();
+      expect(
+        mockDeviceRecognitionService.validateDevice,
+      ).not.toHaveBeenCalled();
       expect(mockUserService.createUser).not.toHaveBeenCalled();
     });
 
@@ -204,7 +214,7 @@ describe('AuthService', () => {
 
       // Mock successful Cloudflare verification
       mockCloudflareService.verifyTurnstileToken.mockResolvedValue(true);
-      
+
       // Mock invalid device validation
       mockDeviceRecognitionService.validateDevice.mockResolvedValue({
         isValid: false,
@@ -215,8 +225,12 @@ describe('AuthService', () => {
       const result = await service.register(validCredentials);
 
       expect(result.success).toBe(false);
-      expect(result.error).toBe('Device fingerprint already associated with another account');
-      expect(mockDeviceRecognitionService.flagSuspiciousActivity).toHaveBeenCalled();
+      expect(result.error).toBe(
+        'Device fingerprint already associated with another account',
+      );
+      expect(
+        mockDeviceRecognitionService.flagSuspiciousActivity,
+      ).toHaveBeenCalled();
       expect(mockUserService.createUser).not.toHaveBeenCalled();
     });
 
@@ -240,18 +254,18 @@ describe('AuthService', () => {
 
       // Mock successful Cloudflare verification
       mockCloudflareService.verifyTurnstileToken.mockResolvedValue(true);
-      
+
       // Mock valid device but high risk
       mockDeviceRecognitionService.validateDevice.mockResolvedValue({
         isValid: true,
         isSuspicious: false,
       });
-      
+
       mockDeviceRecognitionService.analyzeDeviceRisk.mockResolvedValue({
         riskScore: 80,
         riskFactors: ['Suspicious user agent', 'Missing canvas fingerprint'],
       });
-      
+
       // Mock successful user creation
       const mockUser: User = {
         id: 'test-user-id',
@@ -262,15 +276,24 @@ describe('AuthService', () => {
         createdAt: new Date(),
         updatedAt: new Date(),
       };
-      mockUserService.createUser.mockResolvedValue(mockUser);
+
+      const mockAuthResult: AuthResult = {
+        success: true,
+        user: mockUser,
+        token: undefined,
+      };
+
+      mockUserService.createUser.mockResolvedValue(mockAuthResult);
       mockJwtService.sign.mockReturnValue('mock-jwt-token');
 
       const result = await service.register(validCredentials);
 
       expect(result.success).toBe(true);
-      expect(mockDeviceRecognitionService.flagSuspiciousActivity).toHaveBeenCalledWith(
+      expect(
+        mockDeviceRecognitionService.flagSuspiciousActivity,
+      ).toHaveBeenCalledWith(
         validCredentials.deviceFingerprint,
-        expect.stringContaining('High risk score: 80')
+        expect.stringContaining('High risk score: 80'),
       );
     });
   });
@@ -303,56 +326,70 @@ describe('AuthService', () => {
         updatedAt: new Date(),
       };
 
+      const mockSignInResult: AuthResult = {
+        success: true,
+        user: mockUser,
+        token: 'supabase-token',
+      };
+
       // Mock successful Cloudflare verification
       mockCloudflareService.verifyTurnstileToken.mockResolvedValue(true);
-      
-      // Mock user found
-      mockUserService.findUserByPhoneNumber.mockResolvedValue(mockUser);
-      
-      // Mock valid password
-      mockUserService.validatePassword.mockResolvedValue(true);
-      
+
+      // Mock successful sign in
+      mockUserService.signInUser.mockResolvedValue(mockSignInResult);
+
       // Mock device validation
       mockDeviceRecognitionService.validateDevice.mockResolvedValue({
         isValid: true,
         isSuspicious: false,
       });
-      
-      // Mock JWT token generation
-      mockJwtService.sign.mockReturnValue('mock-jwt-token');
 
       const result = await service.login(loginCredentials);
 
       expect(result.success).toBe(true);
       expect(result.user).toEqual(mockUser);
-      expect(result.token).toBe('mock-jwt-token');
+      expect(result.token).toBe('supabase-token');
     });
 
-    it('should reject login with invalid phone number', async () => {
-      const loginCredentials = {
-        phoneNumber: '+1234567890',
-        password: 'password123',
-        deviceFingerprint: {} as DeviceFingerprint,
-        cloudflareToken: 'valid-token',
-      };
-
-      // Mock successful Cloudflare verification
-      mockCloudflareService.verifyTurnstileToken.mockResolvedValue(true);
-      
-      // Mock user not found
-      mockUserService.findUserByPhoneNumber.mockResolvedValue(null);
-
-      const result = await service.login(loginCredentials);
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('Invalid phone number or password.');
-    });
-
-    it('should reject login with invalid password', async () => {
+    it('should reject login with invalid credentials', async () => {
       const loginCredentials = {
         phoneNumber: '+1234567890',
         password: 'wrongpassword',
         deviceFingerprint: {} as DeviceFingerprint,
+        cloudflareToken: 'valid-token',
+      };
+
+      const mockSignInResult: AuthResult = {
+        success: false,
+        error: 'Invalid credentials',
+      };
+
+      // Mock successful Cloudflare verification
+      mockCloudflareService.verifyTurnstileToken.mockResolvedValue(true);
+
+      // Mock failed sign in
+      mockUserService.signInUser.mockResolvedValue(mockSignInResult);
+
+      const result = await service.login(loginCredentials);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('Invalid credentials');
+    });
+
+    it('should flag unrecognized device but allow login', async () => {
+      const loginCredentials = {
+        phoneNumber: '+1234567890',
+        password: 'password123',
+        deviceFingerprint: {
+          userAgent: 'Mozilla/5.0',
+          screenResolution: '1920x1080',
+          timezone: 'UTC',
+          language: 'en-US',
+          platform: 'Win32',
+          webglRenderer: 'ANGLE',
+          canvasFingerprint: 'canvas123',
+          audioFingerprint: 'audio123',
+        } as DeviceFingerprint,
         cloudflareToken: 'valid-token',
       };
 
@@ -366,19 +403,35 @@ describe('AuthService', () => {
         updatedAt: new Date(),
       };
 
+      const mockSignInResult: AuthResult = {
+        success: true,
+        user: mockUser,
+        token: 'supabase-token',
+      };
+
       // Mock successful Cloudflare verification
       mockCloudflareService.verifyTurnstileToken.mockResolvedValue(true);
-      
-      // Mock user found
-      mockUserService.findUserByPhoneNumber.mockResolvedValue(mockUser);
-      
-      // Mock invalid password
-      mockUserService.validatePassword.mockResolvedValue(false);
+
+      // Mock successful sign in
+      mockUserService.signInUser.mockResolvedValue(mockSignInResult);
+
+      // Mock unrecognized device
+      mockDeviceRecognitionService.validateDevice.mockResolvedValue({
+        isValid: false,
+        isSuspicious: false,
+      });
 
       const result = await service.login(loginCredentials);
 
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('Invalid phone number or password.');
+      expect(result.success).toBe(true);
+      expect(result.user).toEqual(mockUser);
+      expect(result.token).toBe('supabase-token');
+      expect(
+        mockDeviceRecognitionService.flagSuspiciousActivity,
+      ).toHaveBeenCalledWith(
+        loginCredentials.deviceFingerprint,
+        `Login from unrecognized device for user ${mockUser.id}`,
+      );
     });
   });
 });

@@ -11,6 +11,9 @@ export interface User {
   updatedAt: Date;
 }
 
+// Re-export database types for convenience
+export * from './database.types';
+
 export interface DeviceFingerprint {
   userAgent: string;
   screenResolution: string;
@@ -66,7 +69,7 @@ export interface DisconnectionTimer {
   expiresAt: Date;
 }
 
-export type GamePhase = 
+export type GamePhase =
   | 'waiting_for_players'
   | 'dealing_cards'
   | 'card_selection'
@@ -125,6 +128,15 @@ export interface AuthResult {
   error?: string;
 }
 
+export interface JwtPayload {
+  sub: string; // user ID
+  username: string;
+  phoneNumber: string;
+  kycStatus: 'pending' | 'approved' | 'rejected';
+  iat?: number; // issued at
+  exp?: number; // expires at
+}
+
 export interface DeviceVerification {
   isValid: boolean;
   isSuspicious: boolean;
@@ -171,15 +183,38 @@ export interface ServerToClientEvents {
   matchComplete: (match: Match) => void;
   disconnectionTimer: (timer: DisconnectionTimer) => void;
   error: (error: string) => void;
+  connected: (data: { userId: string; username: string }) => void;
+  gameStateSync: (data: {
+    match: Match;
+    timestamp: number;
+    syncReason: string;
+  }) => void;
+  gameStateSynchronization: (data: {
+    match: Match;
+    timestamp: Date;
+    syncReason: string;
+  }) => void;
+  reconnectionPrompt: (data: {
+    userId: string;
+    matchId: string;
+    attempt: number;
+    maxAttempts: number;
+  }) => void;
+  ping: (data: { timestamp: number }) => void;
+  pong: (data?: { timestamp: number }) => void;
 }
 
 export interface ClientToServerEvents {
   joinMatch: (matchId: string) => void;
   leaveMatch: (matchId: string) => void;
-  selectCard: (matchId: string, cardId: number) => void;
+  selectCard: (data: { matchId: string; cardId: number }) => void;
   reconnect: (matchId: string) => void;
+  ping: () => void;
+  pong: () => void;
+  requestGameStateSync: (matchId: string) => void;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export interface InterServerEvents {
   // Events between server instances (for scaling)
 }

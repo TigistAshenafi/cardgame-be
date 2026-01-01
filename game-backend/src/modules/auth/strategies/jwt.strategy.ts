@@ -23,13 +23,14 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey: configService.get<string>('JWT_SECRET') || 'your-jwt-secret-key',
+      secretOrKey:
+        configService.get<string>('JWT_SECRET') || 'your-jwt-secret-key',
     });
   }
 
   async validate(payload: JwtPayload): Promise<User> {
     const user = await this.userService.findUserById(payload.sub);
-    
+
     if (!user) {
       throw new UnauthorizedException('User not found');
     }
