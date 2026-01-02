@@ -49,18 +49,18 @@ describe('UserService', () => {
       const mockClient = {
         auth: {
           admin: {
+            listUsers: jest.fn().mockResolvedValue({
+              data: {
+                users: [
+                  {
+                    user_metadata: { username: 'existinguser' },
+                  },
+                ],
+              },
+            }),
             createUser: jest.fn(),
-            deleteUser: jest.fn(),
           },
         },
-        from: jest.fn().mockReturnValue({
-          select: jest.fn().mockReturnThis(),
-          eq: jest.fn().mockReturnThis(),
-          single: jest.fn().mockResolvedValue({
-            data: { id: 'existing-user-id' }, // Username already exists
-            error: null,
-          }),
-        }),
       };
 
       mockSupabaseService.getClient.mockReturnValue(mockClient);
@@ -76,49 +76,36 @@ describe('UserService', () => {
     });
 
     it('should create user successfully with valid data', async () => {
+      const mockAuthUser = {
+        id: 'new-user-id',
+        phone: '+1234567890',
+        user_metadata: {
+          username: 'newuser',
+          token_balance: 0,
+          kyc_status: 'pending',
+        },
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+
       const mockClient = {
         auth: {
           admin: {
+            listUsers: jest.fn().mockResolvedValue({
+              data: {
+                users: [], // No existing users with this username
+              },
+            }),
             createUser: jest.fn().mockResolvedValue({
               data: {
-                user: {
-                  id: 'new-user-id',
-                  phone: '+1234567890',
-                },
+                user: mockAuthUser,
               },
               error: null,
             }),
-            deleteUser: jest.fn(),
           },
         },
-        from: jest.fn((table: string) => {
-          if (table === 'user_profiles') {
-            return {
-              select: jest.fn().mockReturnThis(),
-              eq: jest.fn().mockReturnThis(),
-              single: jest.fn().mockResolvedValue({ data: null, error: null }), // No existing username
-              insert: jest.fn().mockReturnValue({
-                select: jest.fn().mockReturnThis(),
-                single: jest.fn().mockResolvedValue({
-                  data: {
-                    id: 'new-user-id',
-                    username: 'newuser',
-                    phone_number: '+1234567890',
-                    token_balance: 0,
-                    kyc_status: 'pending',
-                    created_at: new Date().toISOString(),
-                    updated_at: new Date().toISOString(),
-                  },
-                  error: null,
-                }),
-              }),
-            };
-          } else if (table === 'device_fingerprints') {
-            return {
-              insert: jest.fn().mockResolvedValue({ error: null }),
-            };
-          }
-          return {};
+        from: jest.fn().mockReturnValue({
+          insert: jest.fn().mockResolvedValue({ error: null }),
         }),
       };
 
@@ -131,31 +118,37 @@ describe('UserService', () => {
         mockDeviceFingerprint,
       );
 
-      expect(result.success).toBe(true);
-      expect(result.user?.username).toBe('newuser');
-      expect(result.user?.phoneNumber).toBe('+1234567890');
+      expect(result.user).toBeDefined();
+      expect(result.user.username).toBe('newuser');
+      expect(result.user.phoneNumber).toBe('+1234567890');
     });
   });
 
   describe('User Lookup', () => {
     it('should find user by phone number', async () => {
       const phoneNumber = '+1234567890';
-      const mockUser = {
+      const mockAuthUser = {
         id: 'test-user-id',
-        username: 'testuser',
-        phone_number: phoneNumber,
-        token_balance: 100,
-        kyc_status: 'approved',
+        phone: phoneNumber,
+        user_metadata: {
+          username: 'testuser',
+          token_balance: 100,
+          kyc_status: 'approved',
+        },
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
 
       const mockClient = {
-        from: jest.fn().mockReturnValue({
-          select: jest.fn().mockReturnThis(),
-          eq: jest.fn().mockReturnThis(),
-          single: jest.fn().mockResolvedValue({ data: mockUser, error: null }),
-        }),
+        auth: {
+          admin: {
+            listUsers: jest.fn().mockResolvedValue({
+              data: {
+                users: [mockAuthUser],
+              },
+            }),
+          },
+        },
       };
 
       mockSupabaseService.getClient.mockReturnValue(mockClient);
@@ -172,13 +165,15 @@ describe('UserService', () => {
       const phoneNumber = '+9999999999';
 
       const mockClient = {
-        from: jest.fn().mockReturnValue({
-          select: jest.fn().mockReturnThis(),
-          eq: jest.fn().mockReturnThis(),
-          single: jest
-            .fn()
-            .mockResolvedValue({ data: null, error: { code: 'PGRST116' } }),
-        }),
+        auth: {
+          admin: {
+            listUsers: jest.fn().mockResolvedValue({
+              data: {
+                users: [], // No users found
+              },
+            }),
+          },
+        },
       };
 
       mockSupabaseService.getClient.mockReturnValue(mockClient);
@@ -190,22 +185,27 @@ describe('UserService', () => {
 
     it('should find user by ID', async () => {
       const userId = 'test-user-id';
-      const mockUser = {
+      const mockAuthUser = {
         id: userId,
-        username: 'testuser',
-        phone_number: '+1234567890',
-        token_balance: 50,
-        kyc_status: 'pending',
+        phone: '+1234567890',
+        user_metadata: {
+          username: 'testuser',
+          token_balance: 50,
+          kyc_status: 'pending',
+        },
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
 
       const mockClient = {
-        from: jest.fn().mockReturnValue({
-          select: jest.fn().mockReturnThis(),
-          eq: jest.fn().mockReturnThis(),
-          single: jest.fn().mockResolvedValue({ data: mockUser, error: null }),
-        }),
+        auth: {
+          admin: {
+            getUserById: jest.fn().mockResolvedValue({
+              data: { user: mockAuthUser },
+              error: null,
+            }),
+          },
+        },
       };
 
       mockSupabaseService.getClient.mockReturnValue(mockClient);
@@ -221,13 +221,14 @@ describe('UserService', () => {
   describe('Token Verification', () => {
     it('should verify valid token and return user', async () => {
       const token = 'valid-jwt-token';
-      const mockAuthUser = { id: 'user-id' };
-      const mockUser = {
+      const mockAuthUser = {
         id: 'user-id',
-        username: 'testuser',
-        phone_number: '+1234567890',
-        token_balance: 100,
-        kyc_status: 'approved',
+        phone: '+1234567890',
+        user_metadata: {
+          username: 'testuser',
+          token_balance: 100,
+          kyc_status: 'approved',
+        },
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
@@ -239,11 +240,6 @@ describe('UserService', () => {
             error: null,
           }),
         },
-        from: jest.fn().mockReturnValue({
-          select: jest.fn().mockReturnThis(),
-          eq: jest.fn().mockReturnThis(),
-          single: jest.fn().mockResolvedValue({ data: mockUser, error: null }),
-        }),
       };
 
       mockSupabaseService.getClient.mockReturnValue(mockClient);
@@ -281,10 +277,11 @@ describe('UserService', () => {
       const newBalance = 150;
 
       const mockClient = {
-        from: jest.fn().mockReturnValue({
-          update: jest.fn().mockReturnThis(),
-          eq: jest.fn().mockResolvedValue({ error: null }),
-        }),
+        auth: {
+          admin: {
+            updateUserById: jest.fn().mockResolvedValue({ error: null }),
+          },
+        },
       };
 
       mockSupabaseService.getClient.mockReturnValue(mockClient);
@@ -293,7 +290,14 @@ describe('UserService', () => {
         service.updateTokenBalance(userId, newBalance),
       ).resolves.not.toThrow();
 
-      expect(mockClient.from).toHaveBeenCalledWith('user_profiles');
+      expect(mockClient.auth.admin.updateUserById).toHaveBeenCalledWith(
+        userId,
+        {
+          user_metadata: {
+            token_balance: newBalance,
+          },
+        },
+      );
     });
 
     it('should update KYC status successfully', async () => {
@@ -302,10 +306,11 @@ describe('UserService', () => {
       const documentUrl = 'https://example.com/doc.pdf';
 
       const mockClient = {
-        from: jest.fn().mockReturnValue({
-          update: jest.fn().mockReturnThis(),
-          eq: jest.fn().mockResolvedValue({ error: null }),
-        }),
+        auth: {
+          admin: {
+            updateUserById: jest.fn().mockResolvedValue({ error: null }),
+          },
+        },
       };
 
       mockSupabaseService.getClient.mockReturnValue(mockClient);
@@ -314,7 +319,15 @@ describe('UserService', () => {
         service.updateKycStatus(userId, status, documentUrl),
       ).resolves.not.toThrow();
 
-      expect(mockClient.from).toHaveBeenCalledWith('user_profiles');
+      expect(mockClient.auth.admin.updateUserById).toHaveBeenCalledWith(
+        userId,
+        {
+          user_metadata: {
+            kyc_status: status,
+            kyc_document_url: documentUrl,
+          },
+        },
+      );
     });
   });
 });

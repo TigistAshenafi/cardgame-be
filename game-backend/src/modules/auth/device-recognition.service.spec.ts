@@ -10,6 +10,7 @@ describe('DeviceRecognitionService', () => {
 
   const mockSupabaseService = {
     getClient: jest.fn(),
+    getAdminClient: jest.fn(),
   };
 
   const mockSupabaseClient = {
@@ -28,10 +29,10 @@ describe('DeviceRecognitionService', () => {
     }).compile();
 
     service = module.get<DeviceRecognitionService>(DeviceRecognitionService);
-    supabaseService = module.get<SupabaseService>(SupabaseService);
 
     // Setup default mock behavior
     mockSupabaseService.getClient.mockReturnValue(mockSupabaseClient);
+    mockSupabaseService.getAdminClient.mockReturnValue(mockSupabaseClient);
   });
 
   beforeEach(() => {
@@ -146,6 +147,10 @@ describe('DeviceRecognitionService', () => {
       expect(result.isSuspicious).toBe(false);
       expect(mockSupabaseClient.from).toHaveBeenCalledWith(
         'device_fingerprints',
+      );
+      expect(mockQuery.eq).toHaveBeenCalledWith(
+        'fingerprint_hash',
+        expect.any(String),
       );
     });
 

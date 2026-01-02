@@ -19,17 +19,8 @@ export class AuthService {
     registerDto: RegisterDto,
     remoteIp?: string,
   ): Promise<AuthResult> {
-  async register(
-    registerDto: RegisterDto,
-    remoteIp?: string,
-  ): Promise<AuthResult> {
     try {
       // Step 1: Verify Cloudflare Turnstile token
-      const isCloudflareValid =
-        await this.cloudflareService.verifyTurnstileToken(
-          registerDto.cloudflareToken,
-          remoteIp,
-        );
       const isCloudflareValid =
         await this.cloudflareService.verifyTurnstileToken(
           registerDto.cloudflareToken,
@@ -81,17 +72,17 @@ export class AuthService {
       }
 
       // Step 4: Create user account
-      await this.userService.createUser(
+      const createUserResult = await this.userService.createUser(
         registerDto.username,
         registerDto.phoneNumber,
         registerDto.password,
         registerDto.deviceFingerprint,
       );
 
-      if (!createUserResult.success || !createUserResult.user) {
+      if (!createUserResult.user) {
         return {
           success: false,
-          error: createUserResult.error || 'Failed to create user account',
+          error: 'Failed to create user account',
         };
       }
 
@@ -128,11 +119,6 @@ export class AuthService {
   async login(loginDto: LoginDto, remoteIp?: string): Promise<AuthResult> {
     try {
       // Step 1: Verify Cloudflare Turnstile token
-      const isCloudflareValid =
-        await this.cloudflareService.verifyTurnstileToken(
-          loginDto.cloudflareToken,
-          remoteIp,
-        );
       const isCloudflareValid =
         await this.cloudflareService.verifyTurnstileToken(
           loginDto.cloudflareToken,
@@ -227,7 +213,6 @@ export class AuthService {
     };
   }
 
-  initializeCloudflareChallenge(): { siteKey: string } {
   initializeCloudflareChallenge(): { siteKey: string } {
     return this.cloudflareService.initializeChallenge();
   }

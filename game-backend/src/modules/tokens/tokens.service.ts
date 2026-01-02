@@ -177,10 +177,8 @@ export class TokensService {
       ) {
         throw error;
       }
-      const errorMessage =
-        error instanceof Error ? error.message : 'Unknown error';
       throw new InternalServerErrorException(
-        `Token purchase failed: ${(error as Error).message}`,
+        `Token purchase failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
       );
     }
   }
@@ -304,10 +302,8 @@ export class TokensService {
       ) {
         throw error;
       }
-      const errorMessage =
-        error instanceof Error ? error.message : 'Unknown error';
       throw new InternalServerErrorException(
-        `Stake deduction failed: ${(error as Error).message}`,
+        `Stake deduction failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
       );
     }
   }
@@ -439,10 +435,8 @@ export class TokensService {
       ) {
         throw error;
       }
-      const errorMessage =
-        error instanceof Error ? error.message : 'Unknown error';
       throw new InternalServerErrorException(
-        `Winnings award failed: ${(error as Error).message}`,
+        `Winnings award failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
       );
     }
   }
@@ -539,10 +533,8 @@ export class TokensService {
       ) {
         throw error;
       }
-      const errorMessage =
-        error instanceof Error ? error.message : 'Unknown error';
       throw new InternalServerErrorException(
-        `Withdrawal initiation failed: ${(error as Error).message}`,
+        `Withdrawal initiation failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
       );
     }
   }
@@ -574,10 +566,8 @@ export class TokensService {
       if (error instanceof InternalServerErrorException) {
         throw error;
       }
-      const errorMessage =
-        error instanceof Error ? error.message : 'Unknown error';
       throw new InternalServerErrorException(
-        `Balance retrieval failed: ${(error as Error).message}`,
+        `Balance retrieval failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
       );
     }
   }
@@ -623,10 +613,8 @@ export class TokensService {
       if (error instanceof InternalServerErrorException) {
         throw error;
       }
-      const errorMessage =
-        error instanceof Error ? error.message : 'Unknown error';
       throw new InternalServerErrorException(
-        `Transaction history retrieval failed: ${(error as Error).message}`,
+        `Transaction history retrieval failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
       );
     }
   }
@@ -773,10 +761,8 @@ export class TokensService {
       ) {
         throw error;
       }
-      const errorMessage =
-        error instanceof Error ? error.message : 'Unknown error';
       throw new InternalServerErrorException(
-        `Match conclusion processing failed: ${(error as Error).message}`,
+        `Match conclusion processing failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
       );
     }
   }

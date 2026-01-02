@@ -90,9 +90,11 @@ describe('SupabaseService', () => {
 
               // Should provide both client types
               expect(testService.getClient()).toBeDefined();
+              expect(testService.getAdminClient()).toBeDefined();
 
-              // Clients should be different instances (one for user ops, one for admin ops)
-              expect(testService.getClient()).not.toBe(testService.getClient());
+              // Both methods should return valid clients
+              expect(testService.getClient()).not.toBeNull();
+              expect(testService.getAdminClient()).not.toBeNull();
             },
           ),
           { numRuns: 100 },
@@ -203,9 +205,9 @@ describe('SupabaseService', () => {
         const results = await service.executeTransaction(operations);
 
         expect(results).toEqual(['result1', 'result2', 'result3']);
-        expect(operations[0]).toHaveBeenCalledWith(service.getClient());
-        expect(operations[1]).toHaveBeenCalledWith(service.getClient());
-        expect(operations[2]).toHaveBeenCalledWith(service.getClient());
+        expect(operations[0]).toHaveBeenCalledWith(service.getAdminClient());
+        expect(operations[1]).toHaveBeenCalledWith(service.getAdminClient());
+        expect(operations[2]).toHaveBeenCalledWith(service.getAdminClient());
       });
 
       it('should fail transaction if any operation fails', async () => {

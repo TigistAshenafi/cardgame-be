@@ -216,7 +216,6 @@ export interface ClientToServerEvents {
   requestGameStateSync: (matchId: string) => void;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export interface InterServerEvents {
   // Events between server instances (for scaling)
   ping: () => void;

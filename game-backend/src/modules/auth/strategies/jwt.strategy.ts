@@ -15,9 +15,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
       // Use Supabase JWT secret for token verification
-      secretOrKey: configService.getOrThrow<string>(
-        'database.supabaseJwtSecret',
-      ),
+      secretOrKey: configService.getOrThrow<string>('database.jwtSecret'),
     });
   }
 

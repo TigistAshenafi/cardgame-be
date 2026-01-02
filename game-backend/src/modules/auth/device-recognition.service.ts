@@ -57,7 +57,7 @@ export class DeviceRecognitionService {
 
     if (error) {
       throw new BadRequestException(
-        `Failed to validate device: ${error.message}`,
+        `Failed to validate device: ${(error as Error).message}`,
       );
     }
 

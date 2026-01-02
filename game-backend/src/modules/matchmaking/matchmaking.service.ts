@@ -6,7 +6,13 @@ import {
 } from '@nestjs/common';
 import { SupabaseService } from '../../database/supabase.service';
 import { TokensService } from '../tokens/tokens.service';
-import { Match, GameState, GAME_CONSTANTS } from '../../types';
+import {
+  Match,
+  GameState,
+  GamePhase,
+  GameRound,
+  GAME_CONSTANTS,
+} from '../../types';
 
 @Injectable()
 export class MatchmakingService {
@@ -330,6 +336,7 @@ export class MatchmakingService {
       const matchData = match as {
         creator_id: string;
         status: string;
+        stake_amount: number;
       };
 
       // Validate cancellation permissions
@@ -346,7 +353,7 @@ export class MatchmakingService {
       }
 
       // Update match status to cancelled
-      const response = await client
+      const updateResponse = await client
         .from('matches')
         .update({
           status: 'cancelled',
@@ -356,8 +363,11 @@ export class MatchmakingService {
         .select()
         .single();
 
-      const typedResponse = response as { data: unknown; error: unknown };
-      const { data: cancelledMatch, error: updateError } = typedResponse;
+      const typedUpdateResponse = updateResponse as {
+        data: unknown;
+        error: unknown;
+      };
+      const { data: cancelledMatch, error: updateError } = typedUpdateResponse;
 
       if (updateError) {
         throw new InternalServerErrorException(
@@ -366,7 +376,7 @@ export class MatchmakingService {
       }
 
       // Refund the stake to the creator
-      await this.tokensService.awardWinnings(userId, match.stake_amount, 0); // No commission for refund
+      await this.tokensService.awardWinnings(userId, matchData.stake_amount, 0); // No commission for refund
 
       return this.mapMatchFromDb(cancelledMatch);
     } catch (error) {
@@ -453,7 +463,7 @@ export class MatchmakingService {
       };
 
       // Update match with opponent and active status, and initialize game
-      const response = await client
+      const updateResponse = await client
         .from('matches')
         .update({
           opponent_id: opponentId,
@@ -465,8 +475,11 @@ export class MatchmakingService {
         .select()
         .single();
 
-      const typedResponse = response as { data: unknown; error: unknown };
-      const { data: updatedMatch, error: updateError } = typedResponse;
+      const typedUpdateResponse = updateResponse as {
+        data: unknown;
+        error: unknown;
+      };
+      const { data: updatedMatch, error: updateError } = typedUpdateResponse;
 
       if (updateError) {
         // Refund the stake if game initialization fails
@@ -532,13 +545,13 @@ export class MatchmakingService {
       opponentId: match.opponent_id,
       stakeAmount: match.stake_amount,
       commissionAmount: match.commission_amount,
-      status: match.status,
+      status: match.status as 'waiting' | 'active' | 'completed' | 'cancelled',
       winnerId: match.winner_id,
-      gameState: match.game_state || {
+      gameState: (match.game_state as GameState) || {
         matchId: match.id,
         players: [],
         currentRound: 0,
-        gamePhase: 'waiting_for_players',
+        gamePhase: 'waiting_for_players' as GamePhase,
         rounds: [],
       },
       createdAt: new Date(match.created_at),

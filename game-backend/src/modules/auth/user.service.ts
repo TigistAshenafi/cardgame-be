@@ -121,7 +121,7 @@ export class UserService {
       error,
     } = await client.auth.getUser(token);
 
-    if (error || !data?.user) {
+    if (error || !authUser) {
       return null;
     }
 
@@ -140,10 +140,7 @@ export class UserService {
 
     if (error) {
       throw new BadRequestException(
-        `Failed to update token balance: ${error.message}`,
-      );
-      throw new BadRequestException(
-        `Failed to update token balance: ${error.message}`,
+        `Failed to update token balance: ${(error as Error).message}`,
       );
     }
   }
