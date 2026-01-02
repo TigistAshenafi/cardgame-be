@@ -1,0 +1,808 @@
+import {
+  WebSocketGateway,
+  WebSocketServer,
+  SubscribeMessage,
+  OnGatewayConnection,
+  OnGatewayDisconnect,
+  ConnectedSocket,
+  MessageBody,
+} from '@nestjs/websockets';
+import { Server, Socket } from 'socket.io';
+import { Injectable, Logger } from '@nestjs/common';
+import {
+  ServerToClientEvents,
+  ClientToServerEvents,
+  InterServerEvents,
+  SocketData,
+  Match,
+  Player,
+  GameRound,
+  DisconnectionTimer,
+  GAME_CONSTANTS,
+} from '../../types';
+
+@Injectable()
+@WebSocketGateway({
+  cors: {
+    origin: '*',
+    methods: ['GET', 'POST'],
+  },
+  namespace: '/game',
+})
+export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+  @WebSocketServer()
+  server: Server<
+    ClientToServerEvents,
+    ServerToClientEvents,
+    InterServerEvents,
+    SocketData
+  >;
+
+  private readonly logger = new Logger(GameGateway.name);
+
+  // Player-to-socket mapping for connection management
+  private playerSockets = new Map<string, Socket>();
+
+  // Match-to-players mapping for room management
+  private matchPlayers = new Map<string, Set<string>>();
+
+  // Disconnection timers for handling reconnections
+  // Requirements: 6.1, 6.2, 6.3, 6.4 - 3-minute reconnection timer management
+  private disconnectionTimers = new Map<string, NodeJS.Timeout>();
+  private disconnectedPlayers = new Map<
+    string,
+    { matchId: string; disconnectedAt: Date; gameState?: any }
+  >();
+
+  /**
+   * Handles new client connections
+   * Requirements: 9.1 - Connection event handling
+   */
+  handleConnection(client: Socket): void {
+    this.logger.log(`Client connected: ${client.id}`);
+
+    // Extract user information from authentication token or handshake
+    const userId = this.extractUserIdFromSocket(client);
+    const username = this.extractUsernameFromSocket(client);
+
+    if (!userId || !username) {
+      this.logger.warn(`Connection rejected - missing user info: ${client.id}`);
+      client.emit('error', 'Authentication required');
+      client.disconnect();
+      return;
+    }
+
+    // Store socket data
+    client.data = {
+      userId,
+      username,
+    };
+
+    // Map player to socket for easy lookup
+    this.playerSockets.set(userId, client);
+
+    this.logger.log(
+      `Player ${username} (${userId}) connected with socket ${client.id}`,
+    );
+  }
+
+  /**
+   * Enhanced disconnection handler that starts timer and preserves state
+   * Requirements: 6.1 - Start timer and preserve state on disconnection
+   */
+  handleDisconnect(client: Socket): void {
+    const socketData = client.data as
+      | { userId?: string; username?: string; matchId?: string }
+      | undefined;
+    const userId = socketData?.userId;
+    const username = socketData?.username;
+    const matchId = socketData?.matchId;
+
+    this.logger.log(`Client disconnected: ${client.id} (User: ${username})`);
+
+    if (userId) {
+      // Remove from player-socket mapping
+      this.playerSockets.delete(userId);
+
+      // If player was in an active match, start disconnection timer
+      if (matchId) {
+        // Start the 3-minute timer
+        this.startDisconnectionTimer(userId, matchId);
+
+        // Notify other players about disconnection
+        this.broadcastToMatch(matchId, 'gameEvent', {
+          type: 'PLAYER_DISCONNECTED',
+          matchId,
+          playerId: userId,
+          data: {
+            username,
+            timerStarted: true,
+            timeoutMs: GAME_CONSTANTS.RECONNECTION_TIMEOUT_MS,
+          },
+          timestamp: new Date(),
+        });
+      }
+    }
+  }
+
+  /**
+   * Handles player joining a match
+   * Requirements: 9.1 - Player-to-socket mapping
+   */
+  @SubscribeMessage('joinMatch')
+  async handleJoinMatch(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() matchId: string,
+  ): Promise<void> {
+    const socketData = client.data as
+      | { userId?: string; username?: string }
+      | undefined;
+    const userId = socketData?.userId;
+    const username = socketData?.username;
+
+    if (!userId || !username) {
+      client.emit('error', 'User not authenticated');
+      return;
+    }
+
+    this.logger.log(`Player ${username} joining match ${matchId}`);
+
+    // Add player to match room
+    await client.join(matchId);
+    if (client.data) {
+      const socketData = client.data as { matchId?: string };
+      socketData.matchId = matchId;
+    }
+
+    // Track match players
+    if (!this.matchPlayers.has(matchId)) {
+      this.matchPlayers.set(matchId, new Set());
+    }
+    this.matchPlayers.get(matchId)!.add(userId);
+
+    // Notify other players in the match
+    this.broadcastToMatch(matchId, 'gameEvent', {
+      type: 'PLAYER_JOINED',
+      matchId,
+      playerId: userId,
+      data: { username },
+      timestamp: new Date(),
+    });
+
+    this.logger.log(`Player ${username} successfully joined match ${matchId}`);
+  }
+
+  /**
+   * Handles player leaving a match
+   */
+  @SubscribeMessage('leaveMatch')
+  async handleLeaveMatch(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() matchId: string,
+  ): Promise<void> {
+    const socketData = client.data as
+      | { userId?: string; username?: string }
+      | undefined;
+    const userId = socketData?.userId;
+    const username = socketData?.username;
+
+    if (!userId || !username) {
+      client.emit('error', 'User not authenticated');
+      return;
+    }
+
+    this.logger.log(`Player ${username} leaving match ${matchId}`);
+
+    // Remove from match room
+    await client.leave(matchId);
+    if (client.data) {
+      const socketData = client.data as { matchId?: string };
+      socketData.matchId = undefined;
+    }
+
+    // Remove from match tracking
+    this.removePlayerFromMatch(matchId, userId);
+
+    // Notify other players
+    this.broadcastToMatch(matchId, 'gameEvent', {
+      type: 'PLAYER_LEFT',
+      matchId,
+      playerId: userId,
+      data: { username },
+      timestamp: new Date(),
+    });
+
+    this.logger.log(`Player ${username} left match ${matchId}`);
+  }
+
+  /**
+   * Handles card selection from players
+   */
+  @SubscribeMessage('selectCard')
+  handleSelectCard(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { matchId: string; cardId: number },
+  ): void {
+    const socketData = client.data as
+      | { userId?: string; username?: string }
+      | undefined;
+    const userId = socketData?.userId;
+    const username = socketData?.username;
+
+    if (!userId || !username) {
+      client.emit('error', 'User not authenticated');
+      return;
+    }
+
+    const { matchId, cardId } = data;
+    this.logger.log(
+      `Player ${username} selected card ${cardId} in match ${matchId}`,
+    );
+
+    // Broadcast card selection event (without revealing the card)
+    this.broadcastToMatch(matchId, 'gameEvent', {
+      type: 'CARD_SELECTED',
+      matchId,
+      playerId: userId,
+      data: { cardSelected: true }, // Don't reveal the actual card
+      timestamp: new Date(),
+    });
+  }
+
+  /**
+   * Enhanced reconnection handler
+   * Requirements: 6.2 - Restore game state on successful reconnection
+   */
+  @SubscribeMessage('reconnect')
+  async handleReconnect(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() matchId: string,
+  ): Promise<void> {
+    const socketData = client.data as
+      | { userId?: string; username?: string }
+      | undefined;
+    const userId = socketData?.userId;
+    const username = socketData?.username;
+
+    if (!userId || !username) {
+      client.emit('error', 'User not authenticated');
+      return;
+    }
+
+    this.logger.log(
+      `Player ${username} attempting to reconnect to match ${matchId}`,
+    );
+
+    // Handle the reconnection
+    const reconnectionResult = this.handlePlayerReconnection(userId, matchId);
+
+    if (!reconnectionResult.success) {
+      client.emit('error', 'Reconnection failed - timer may have expired');
+      return;
+    }
+
+    // Rejoin the match room
+    await client.join(matchId);
+    if (client.data) {
+      const socketData = client.data as { matchId?: string };
+      socketData.matchId = matchId;
+    }
+
+    // Update socket mapping
+    this.playerSockets.set(userId, client);
+
+    // Update match tracking
+    if (!this.matchPlayers.has(matchId)) {
+      this.matchPlayers.set(matchId, new Set());
+    }
+    this.matchPlayers.get(matchId)!.add(userId);
+
+    // Send restored game state to the reconnected player
+    if (reconnectionResult.gameState) {
+      client.emit('matchUpdate', reconnectionResult.gameState);
+    }
+
+    this.logger.log(
+      `Player ${username} successfully reconnected to match ${matchId}`,
+    );
+  }
+
+  /**
+   * Broadcasts a game event to all players in a match
+   * Requirements: 9.1, 9.2 - Real-time notifications and event broadcasting
+   */
+  broadcastToMatch<K extends keyof ServerToClientEvents>(
+    matchId: string,
+    event: K,
+    data: Parameters<ServerToClientEvents[K]>[0],
+  ): void {
+    this.server
+      .to(matchId)
+      .emit(event, ...([data] as Parameters<ServerToClientEvents[K]>));
+    this.logger.debug(`Broadcasted ${event} to match ${matchId}`);
+  }
+
+  /**
+   * Sends an event to a specific player
+   */
+  sendToPlayer<K extends keyof ServerToClientEvents>(
+    playerId: string,
+    event: K,
+    data: Parameters<ServerToClientEvents[K]>[0],
+  ): void {
+    const socket = this.playerSockets.get(playerId);
+    if (socket) {
+      socket.emit(event, ...([data] as Parameters<ServerToClientEvents[K]>));
+      this.logger.debug(`Sent ${event} to player ${playerId}`);
+    } else {
+      this.logger.warn(
+        `Player ${playerId} not connected - cannot send ${event}`,
+      );
+    }
+  }
+
+  /**
+   * Gets all connected players in a match
+   */
+  getMatchPlayers(matchId: string): string[] {
+    return Array.from(this.matchPlayers.get(matchId) || []);
+  }
+
+  /**
+   * Checks if a player is connected
+   */
+  isPlayerConnected(playerId: string): boolean {
+    return this.playerSockets.has(playerId);
+  }
+
+  /**
+   * Gets the socket for a specific player
+   */
+  getPlayerSocket(playerId: string): Socket | undefined {
+    return this.playerSockets.get(playerId);
+  }
+
+  /**
+   * Removes a player from match tracking
+   */
+  private removePlayerFromMatch(matchId: string, playerId: string): void {
+    const players = this.matchPlayers.get(matchId);
+    if (players) {
+      players.delete(playerId);
+      if (players.size === 0) {
+        this.matchPlayers.delete(matchId);
+      }
+    }
+  }
+
+  /**
+   * Extracts user ID from socket connection
+   * This would typically come from JWT token validation
+   */
+  private extractUserIdFromSocket(socket: Socket): string | null {
+    // In a real implementation, this would validate JWT token from handshake
+    // For now, we'll extract from query parameters or headers
+    const userId = socket.handshake.query.userId as string;
+    return userId || null;
+  }
+
+  /**
+   * Extracts username from socket connection
+   */
+  private extractUsernameFromSocket(socket: Socket): string | null {
+    // In a real implementation, this would come from validated JWT token
+    const username = socket.handshake.query.username as string;
+    return username || null;
+  }
+
+  // ===== GAME EVENT BROADCASTING METHODS =====
+  // Requirements: 9.1, 9.2 - Real-time notifications for card selections, round completion, and game end
+
+  /**
+   * Broadcasts when a player selects a card (without revealing the card)
+   * Requirements: 9.2 - Real-time notifications for card selections
+   */
+  broadcastCardSelected(
+    matchId: string,
+    playerId: string,
+    username: string,
+  ): void {
+    this.broadcastToMatch(matchId, 'cardSelected', playerId);
+    this.broadcastToMatch(matchId, 'gameEvent', {
+      type: 'CARD_SELECTED',
+      matchId,
+      playerId,
+      data: { username, cardSelected: true },
+      timestamp: new Date(),
+    });
+    this.logger.log(
+      `Broadcasted card selection for player ${username} in match ${matchId}`,
+    );
+  }
+
+  /**
+   * Broadcasts when both cards are revealed
+   * Requirements: 9.2 - Real-time notifications for card selections
+   */
+  broadcastCardsRevealed(matchId: string, round: GameRound): void {
+    this.broadcastToMatch(matchId, 'cardsRevealed', round);
+    this.broadcastToMatch(matchId, 'gameEvent', {
+      type: 'CARDS_REVEALED',
+      matchId,
+      data: {
+        roundNumber: round.roundNumber,
+        player1Card: round.player1Card,
+        player2Card: round.player2Card,
+        winnerId: round.winnerId,
+      },
+      timestamp: new Date(),
+    });
+    this.logger.log(
+      `Broadcasted cards revealed for round ${round.roundNumber} in match ${matchId}`,
+    );
+  }
+
+  /**
+   * Broadcasts when a round is completed
+   * Requirements: 9.2 - Round completion event broadcasting
+   */
+  broadcastRoundComplete(
+    matchId: string,
+    round: GameRound,
+    gameStats: unknown,
+  ): void {
+    this.broadcastToMatch(matchId, 'roundComplete', round);
+    this.broadcastToMatch(matchId, 'gameEvent', {
+      type: 'ROUND_COMPLETE',
+      matchId,
+      data: {
+        round,
+        gameStats,
+        nextRound: round.roundNumber + 1,
+      },
+      timestamp: new Date(),
+    });
+    this.logger.log(
+      `Broadcasted round ${round.roundNumber} completion in match ${matchId}`,
+    );
+  }
+
+  /**
+   * Broadcasts when the entire match is completed
+   * Requirements: 9.2 - Game end event broadcasting
+   */
+  broadcastMatchComplete(
+    matchId: string,
+    match: Match,
+    winnerId?: string,
+  ): void {
+    this.broadcastToMatch(matchId, 'matchComplete', match);
+    this.broadcastToMatch(matchId, 'gameEvent', {
+      type: 'MATCH_COMPLETE',
+      matchId,
+      data: {
+        winnerId,
+        finalScore: {
+          player1Score: match.gameState.players[0].score,
+          player2Score: match.gameState.players[1].score,
+        },
+        stakeAmount: match.stakeAmount,
+        commissionAmount: match.commissionAmount,
+      },
+      timestamp: new Date(),
+    });
+    this.logger.log(
+      `Broadcasted match completion for match ${matchId}, winner: ${winnerId}`,
+    );
+  }
+
+  /**
+   * Broadcasts game state updates to all players in a match
+   * Requirements: 9.2 - Real-time game state synchronization
+   */
+  broadcastGameStateUpdate(matchId: string, gameState: Match): void {
+    this.broadcastToMatch(matchId, 'matchUpdate', gameState);
+    this.logger.debug(`Broadcasted game state update for match ${matchId}`);
+  }
+
+  /**
+   * Broadcasts when a player joins the match
+   * Requirements: 9.2 - Real-time notifications
+   */
+  broadcastPlayerJoined(matchId: string, player: Player): void {
+    this.broadcastToMatch(matchId, 'playerJoined', player);
+    this.broadcastToMatch(matchId, 'gameEvent', {
+      type: 'PLAYER_JOINED',
+      matchId,
+      playerId: player.id,
+      data: {
+        username: player.username,
+        playerCount: this.getMatchPlayers(matchId).length,
+      },
+      timestamp: new Date(),
+    });
+    this.logger.log(
+      `Broadcasted player joined: ${player.username} in match ${matchId}`,
+    );
+  }
+
+  /**
+   * Broadcasts when a player leaves the match
+   * Requirements: 9.2 - Real-time notifications
+   */
+  broadcastPlayerLeft(matchId: string, playerId: string, username: string) {
+    this.broadcastToMatch(matchId, 'playerLeft', playerId);
+    this.broadcastToMatch(matchId, 'gameEvent', {
+      type: 'PLAYER_LEFT',
+      matchId,
+      playerId,
+      data: {
+        username,
+        playerCount: this.getMatchPlayers(matchId).length,
+      },
+      timestamp: new Date(),
+    });
+    this.logger.log(
+      `Broadcasted player left: ${username} from match ${matchId}`,
+    );
+  }
+
+  /**
+   * Broadcasts error messages to specific players or entire match
+   * Requirements: 9.2 - Real-time error notifications
+   */
+  broadcastError(matchId: string, error: string, playerId?: string): void {
+    if (playerId) {
+      this.sendToPlayer(playerId, 'error', error);
+    } else {
+      this.broadcastToMatch(matchId, 'error', error);
+    }
+    this.logger.warn(`Broadcasted error to match ${matchId}: ${error}`);
+  }
+
+  /**
+   * Broadcasts match status updates (waiting, active, completed)
+   * Requirements: 9.2 - Real-time status notifications
+   */
+  broadcastMatchStatusUpdate(
+    matchId: string,
+    status: string,
+    data?: Record<string, unknown>,
+  ): void {
+    this.broadcastToMatch(matchId, 'gameEvent', {
+      type: 'MATCH_UPDATE',
+      matchId,
+      data: { status, ...(data || {}) },
+      timestamp: new Date(),
+    });
+    this.logger.log(
+      `Broadcasted match status update: ${status} for match ${matchId}`,
+    );
+  }
+
+  // ===== DISCONNECTION HANDLING METHODS =====
+  // Requirements: 6.1, 6.2, 6.3, 6.4 - Disconnection timer management and state preservation
+
+  /**
+   * Starts a 3-minute disconnection timer for a player
+   * Requirements: 6.1 - Start 3-minute reconnection timer on disconnection
+   */
+  startDisconnectionTimer(
+    playerId: string,
+    matchId: string,
+    gameState?: unknown,
+  ): DisconnectionTimer {
+    // Clear any existing timer for this player
+    this.clearDisconnectionTimer(playerId);
+
+    const disconnectedAt = new Date();
+    const expiresAt = new Date(
+      disconnectedAt.getTime() + GAME_CONSTANTS.RECONNECTION_TIMEOUT_MS,
+    );
+
+    // Store disconnection info
+    this.disconnectedPlayers.set(playerId, {
+      matchId,
+      disconnectedAt,
+      gameState,
+    });
+
+    // Create the timer
+    const timer = setTimeout(() => {
+      this.handleDisconnectionTimeout(playerId, matchId);
+    }, GAME_CONSTANTS.RECONNECTION_TIMEOUT_MS);
+
+    this.disconnectionTimers.set(playerId, timer);
+
+    // Create disconnection timer object
+    const disconnectionTimer: DisconnectionTimer = {
+      playerId,
+      expiresAt,
+    };
+
+    // Broadcast timer started event
+    this.broadcastToMatch(matchId, 'disconnectionTimer', disconnectionTimer);
+    this.broadcastToMatch(matchId, 'gameEvent', {
+      type: 'TIMER_STARTED',
+      matchId,
+      playerId,
+      data: {
+        expiresAt,
+        timeoutMs: GAME_CONSTANTS.RECONNECTION_TIMEOUT_MS,
+      },
+      timestamp: new Date(),
+    });
+
+    this.logger.log(
+      `Started 3-minute disconnection timer for player ${playerId} in match ${matchId}`,
+    );
+    return disconnectionTimer;
+  }
+
+  /**
+   * Handles what happens when disconnection timer expires
+   * Requirements: 6.3, 6.4 - Declare connected player as winner on timeout
+   */
+  private handleDisconnectionTimeout(playerId: string, matchId: string): void {
+    const disconnectionInfo = this.disconnectedPlayers.get(playerId);
+    if (!disconnectionInfo) {
+      this.logger.warn(`No disconnection info found for player ${playerId}`);
+      return;
+    }
+
+    this.logger.log(
+      `Disconnection timeout expired for player ${playerId} in match ${matchId}`,
+    );
+
+    // Clean up disconnection tracking
+    this.clearDisconnectionTimer(playerId);
+    this.disconnectedPlayers.delete(playerId);
+
+    // Find the other player in the match to declare as winner
+    const matchPlayers = this.getMatchPlayers(matchId);
+    const connectedPlayer = matchPlayers.find(
+      (id) => id !== playerId && this.isPlayerConnected(id),
+    );
+
+    if (connectedPlayer) {
+      // Broadcast timeout event and declare winner
+      this.broadcastToMatch(matchId, 'gameEvent', {
+        type: 'TIMER_EXPIRED',
+        matchId,
+        playerId,
+        data: {
+          winnerId: connectedPlayer,
+          reason: 'opponent_disconnected',
+          timeoutDuration: GAME_CONSTANTS.RECONNECTION_TIMEOUT_MS,
+        },
+        timestamp: new Date(),
+      });
+
+      this.logger.log(
+        `Declared player ${connectedPlayer} as winner due to opponent ${playerId} timeout in match ${matchId}`,
+      );
+    } else {
+      // No connected players - match should be cancelled
+      this.broadcastToMatch(matchId, 'gameEvent', {
+        type: 'MATCH_CANCELLED',
+        matchId,
+        data: { reason: 'all_players_disconnected' },
+        timestamp: new Date(),
+      });
+
+      this.logger.log(`Match ${matchId} cancelled - all players disconnected`);
+    }
+
+    // Remove the match from tracking if no players remain
+    this.removePlayerFromMatch(matchId, playerId);
+  }
+
+  /**
+   * Handles player reconnection within the timeout window
+   * Requirements: 6.2 - Restore game state on reconnection within 3 minutes
+   */
+  handlePlayerReconnection(
+    playerId: string,
+    matchId: string,
+  ): { success: boolean; gameState?: unknown } {
+    const disconnectionInfo = this.disconnectedPlayers.get(playerId);
+
+    if (!disconnectionInfo) {
+      this.logger.warn(
+        `No disconnection info found for reconnecting player ${playerId}`,
+      );
+      return { success: false };
+    }
+
+    if (disconnectionInfo.matchId !== matchId) {
+      this.logger.warn(`Match ID mismatch for reconnecting player ${playerId}`);
+      return { success: false };
+    }
+
+    // Clear the disconnection timer
+    this.clearDisconnectionTimer(playerId);
+
+    // Get preserved game state
+    const gameState = disconnectionInfo.gameState as unknown;
+
+    // Clean up disconnection tracking
+    this.disconnectedPlayers.delete(playerId);
+
+    // Broadcast successful reconnection
+    this.broadcastToMatch(matchId, 'gameEvent', {
+      type: 'PLAYER_RECONNECTED',
+      matchId,
+      playerId,
+      data: {
+        reconnectedAt: new Date(),
+        gameStateRestored: !!gameState,
+      },
+      timestamp: new Date(),
+    });
+
+    this.logger.log(
+      `Player ${playerId} successfully reconnected to match ${matchId}`,
+    );
+
+    return { success: true, gameState };
+  }
+
+  /**
+   * Clears a disconnection timer for a player
+   */
+  private clearDisconnectionTimer(playerId: string): void {
+    const timer = this.disconnectionTimers.get(playerId);
+    if (timer) {
+      clearTimeout(timer);
+      this.disconnectionTimers.delete(playerId);
+      this.logger.debug(`Cleared disconnection timer for player ${playerId}`);
+    }
+  }
+
+  /**
+   * Preserves game state for a disconnected player
+   * Requirements: 6.1, 6.2 - Game state preservation during disconnections
+   */
+  preserveGameState(playerId: string, gameState: unknown): void {
+    const disconnectionInfo = this.disconnectedPlayers.get(playerId);
+    if (disconnectionInfo) {
+      disconnectionInfo.gameState = gameState;
+      this.logger.debug(
+        `Preserved game state for disconnected player ${playerId}`,
+      );
+    }
+  }
+
+  /**
+   * Checks if a player is currently disconnected but within timeout window
+   */
+  isPlayerDisconnectedButActive(playerId: string): boolean {
+    return this.disconnectedPlayers.has(playerId);
+  }
+
+  /**
+   * Gets disconnection info for a player
+   */
+  getDisconnectionInfo(
+    playerId: string,
+  ):
+    | { matchId: string; disconnectedAt: Date; gameState?: unknown }
+    | undefined {
+    return this.disconnectedPlayers.get(playerId);
+  }
+
+  /**
+   * Gets remaining time for disconnection timer
+   */
+  getDisconnectionTimeRemaining(playerId: string): number | null {
+    const disconnectionInfo = this.disconnectedPlayers.get(playerId);
+    if (!disconnectionInfo) {
+      return null;
+    }
+
+    const elapsed = Date.now() - disconnectionInfo.disconnectedAt.getTime();
+    const remaining = GAME_CONSTANTS.RECONNECTION_TIMEOUT_MS - elapsed;
+
+    return Math.max(0, remaining);
+  }
+}

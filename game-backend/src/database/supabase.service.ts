@@ -5,8 +5,8 @@ import { SupabaseResponse } from '../types/database.types';
 
 @Injectable()
 export class SupabaseService implements OnModuleInit {
-  private supabase: SupabaseClient<any>;
-  private adminSupabase: SupabaseClient<any>;
+  private supabase: SupabaseClient;
+  private supabaseAdmin: SupabaseClient;
 
   constructor(private configService: ConfigService) {}
 
@@ -22,24 +22,18 @@ export class SupabaseService implements OnModuleInit {
     );
 
     // Client for user operations (with RLS)
-    this.supabase = createClient(
-      supabaseUrl,
-      supabaseAnonKey,
-    ) as SupabaseClient<any>;
+    this.supabase = createClient(supabaseUrl, supabaseAnonKey);
 
     // Admin client for service operations (bypasses RLS)
-    this.adminSupabase = createClient(
-      supabaseUrl,
-      supabaseServiceKey,
-    ) as SupabaseClient<any>;
+    this.supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
   }
 
   getClient(): SupabaseClient<any> {
     return this.supabase;
   }
 
-  getAdminClient(): SupabaseClient<any> {
-    return this.adminSupabase;
+  getAdminClient(): SupabaseClient {
+    return this.supabaseAdmin;
   }
 
   // Helper method to execute queries with error handling
@@ -66,7 +60,7 @@ export class SupabaseService implements OnModuleInit {
     // This is a simplified implementation - in production, consider using database functions
     for (const operation of operations) {
       try {
-        const result = await operation(this.adminSupabase);
+        const result = await operation(this.supabaseAdmin);
         results.push(result);
       } catch (error) {
         // In a real transaction, we would rollback here

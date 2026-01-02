@@ -1,8 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import {
-  BadRequestException,
-  InternalServerErrorException,
-} from '@nestjs/common';
+import { BadRequestException } from '@nestjs/common';
 import { TokensService } from './tokens.service';
 import { SupabaseService } from '../../database/supabase.service';
 import { PaymentMethod } from '../../types';
@@ -12,14 +9,12 @@ import { createPropertyTestTag } from '../../test-setup';
 
 describe('TokensService', () => {
   let service: TokensService;
-  let mockSupabaseService: jest.Mocked<SupabaseService>;
 
   beforeEach(async () => {
     // Create a simple mock that focuses on testing business logic
-    mockSupabaseService = {
+    const mockSupabaseService: Partial<SupabaseService> = {
       getClient: jest.fn(),
-      getAdminClient: jest.fn(),
-    } as any;
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -158,16 +153,18 @@ describe('TokensService', () => {
     });
 
     it('should have all required methods', () => {
-      expect(service.purchaseTokens).toBeDefined();
-      expect(service.deductStake).toBeDefined();
-      expect(service.awardWinnings).toBeDefined();
-      expect(service.initiateWithdrawal).toBeDefined();
-      expect(service.getBalance).toBeDefined();
-      expect(service.getTransactionHistory).toBeDefined();
-      expect(service.calculateCommission).toBeDefined();
-      expect(service.calculateWinnerRewardDistribution).toBeDefined();
-      expect(service.processMatchConclusion).toBeDefined();
-      expect(service.validateSufficientBalance).toBeDefined();
+      expect(service.purchaseTokens).toBeInstanceOf(Function);
+      expect(service.deductStake).toBeInstanceOf(Function);
+      expect(service.awardWinnings).toBeInstanceOf(Function);
+      expect(service.initiateWithdrawal).toBeInstanceOf(Function);
+      expect(service.getBalance).toBeInstanceOf(Function);
+      expect(service.getTransactionHistory).toBeInstanceOf(Function);
+      expect(service.calculateCommission).toBeInstanceOf(Function);
+      expect(service.calculateWinnerRewardDistribution).toBeInstanceOf(
+        Function,
+      );
+      expect(service.processMatchConclusion).toBeInstanceOf(Function);
+      expect(service.validateSufficientBalance).toBeInstanceOf(Function);
     });
   });
 

@@ -1,5 +1,4 @@
-import { Injectable, ConflictException } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
+import { Injectable, ConflictException, Logger } from '@nestjs/common';
 import { UserService } from './user.service';
 import { DeviceRecognitionService } from './device-recognition.service';
 import { CloudflareService } from './cloudflare.service';
@@ -8,11 +7,12 @@ import { AuthResult, User, DeviceFingerprint } from '../../types';
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly userService: UserService,
     private readonly deviceRecognitionService: DeviceRecognitionService,
     private readonly cloudflareService: CloudflareService,
-    private readonly jwtService: JwtService,
   ) {}
 
   async register(
@@ -79,20 +79,26 @@ export class AuthService {
         registerDto.deviceFingerprint,
       );
 
-      if (!createUserResult.success || !createUserResult.user) {
+      if (!createUserResult.user) {
         return {
           success: false,
-          error: createUserResult.error || 'Failed to create user account',
+          error: 'Failed to create user account',
         };
       }
 
-      // Step 5: Generate JWT token
-      const token = this.generateJwtToken(createUserResult.user);
+      // Step 5: Sign in the user to get a proper Supabase session
+      const signInResult = await this.userService.signInUser(
+        registerDto.phoneNumber,
+        registerDto.password,
+        registerDto.deviceFingerprint,
+      );
 
+      const sessionToken = (signInResult.session as { access_token: string })
+        .access_token;
       return {
         success: true,
-        user: createUserResult.user,
-        token,
+        user: signInResult.user,
+        token: sessionToken,
       };
     } catch (error) {
       if (error instanceof ConflictException) {
@@ -102,7 +108,7 @@ export class AuthService {
         };
       }
 
-      console.error('Registration error:', error);
+      this.logger.error('Registration error:', error);
       return {
         success: false,
         error: 'Registration failed. Please try again.',
@@ -126,21 +132,25 @@ export class AuthService {
         };
       }
 
-      // Step 2: Authenticate user with Supabase
+      // Step 2: Find user by phone number
+      const user = await this.userService.findUserByPhoneNumber(
+        loginDto.phoneNumber,
+      );
+      if (!user) {
+        return {
+          success: false,
+          error: 'Invalid phone number or password.',
+        };
+      }
+
+      // Step 3: Validate password using sign-in
       const signInResult = await this.userService.signInUser(
         loginDto.phoneNumber,
         loginDto.password,
         loginDto.deviceFingerprint,
       );
 
-      if (!signInResult.success || !signInResult.user) {
-        return {
-          success: false,
-          error: signInResult.error || 'Invalid phone number or password.',
-        };
-      }
-
-      // Step 3: Validate device fingerprint
+      // Step 4: Validate device fingerprint
       const deviceValidation =
         await this.deviceRecognitionService.validateDevice(
           loginDto.deviceFingerprint,
@@ -155,22 +165,21 @@ export class AuthService {
         );
 
         // In a production system, you might want to require additional verification here
-        console.warn(
+        this.logger.warn(
           `Unrecognized device login for user ${signInResult.user.id}`,
         );
       }
 
-      // Step 4: Use the token from Supabase or generate a new JWT token
-      const token =
-        signInResult.token || this.generateJwtToken(signInResult.user);
-
+      // Step 5: Return success with user and session token
+      const sessionToken = (signInResult.session as { access_token: string })
+        .access_token;
       return {
         success: true,
         user: signInResult.user,
-        token,
+        token: sessionToken,
       };
     } catch (error) {
-      console.error('Login error:', error);
+      this.logger.error('Login error:', error);
       return {
         success: false,
         error: 'Login failed. Please try again.',
@@ -206,20 +215,5 @@ export class AuthService {
 
   initializeCloudflareChallenge(): { siteKey: string } {
     return this.cloudflareService.initializeChallenge();
-  }
-
-  private generateJwtToken(user: User): string {
-    const payload = {
-      sub: user.id,
-      username: user.username,
-      phoneNumber: user.phoneNumber,
-      kycStatus: user.kycStatus,
-    };
-
-    return this.jwtService.sign(payload);
-  }
-
-  refreshUserToken(user: User): string {
-    return this.generateJwtToken(user);
   }
 }

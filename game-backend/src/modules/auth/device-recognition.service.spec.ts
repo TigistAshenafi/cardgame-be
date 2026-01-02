@@ -7,9 +7,9 @@ import type { DeviceFingerprint } from '../../types';
 
 describe('DeviceRecognitionService', () => {
   let service: DeviceRecognitionService;
-  let supabaseService: SupabaseService;
 
   const mockSupabaseService = {
+    getClient: jest.fn(),
     getAdminClient: jest.fn(),
   };
 
@@ -29,9 +29,9 @@ describe('DeviceRecognitionService', () => {
     }).compile();
 
     service = module.get<DeviceRecognitionService>(DeviceRecognitionService);
-    supabaseService = module.get<SupabaseService>(SupabaseService);
 
     // Setup default mock behavior
+    mockSupabaseService.getClient.mockReturnValue(mockSupabaseClient);
     mockSupabaseService.getAdminClient.mockReturnValue(mockSupabaseClient);
   });
 
@@ -147,6 +147,10 @@ describe('DeviceRecognitionService', () => {
       expect(result.isSuspicious).toBe(false);
       expect(mockSupabaseClient.from).toHaveBeenCalledWith(
         'device_fingerprints',
+      );
+      expect(mockQuery.eq).toHaveBeenCalledWith(
+        'fingerprint_hash',
+        expect.any(String),
       );
     });
 

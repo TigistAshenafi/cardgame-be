@@ -1,18 +1,9 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
-import { ExtractJwt, Strategy } from 'passport-jwt';
+import { Strategy, ExtractJwt } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
 import { UserService } from '../user.service';
 import type { User } from '../../../types';
-
-interface JwtPayload {
-  sub: string;
-  username: string;
-  phoneNumber: string;
-  kycStatus: string;
-  iat?: number;
-  exp?: number;
-}
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -23,13 +14,20 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey:
-        configService.get<string>('JWT_SECRET') || 'your-jwt-secret-key',
+      // Use Supabase JWT secret for token verification
+      secretOrKey: configService.getOrThrow<string>('database.jwtSecret'),
     });
   }
 
-  async validate(payload: JwtPayload): Promise<User> {
-    const user = await this.userService.findUserById(payload.sub);
+  async validate(payload: { sub?: string }): Promise<User> {
+    // Supabase JWT payload structure is different
+    const userId = payload.sub;
+
+    if (!userId) {
+      throw new UnauthorizedException('Invalid token payload');
+    }
+
+    const user = await this.userService.findUserById(userId);
 
     if (!user) {
       throw new UnauthorizedException('User not found');

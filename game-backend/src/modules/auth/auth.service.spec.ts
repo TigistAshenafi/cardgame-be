@@ -5,7 +5,7 @@ import { UserService } from './user.service';
 import { DeviceRecognitionService } from './device-recognition.service';
 import { CloudflareService } from './cloudflare.service';
 import { createPropertyTestTag } from '../../test-setup';
-import type { User, DeviceFingerprint, AuthResult } from '../../types';
+import type { User, DeviceFingerprint } from '../../types';
 
 describe('AuthService', () => {
   let service: AuthService;
@@ -14,6 +14,8 @@ describe('AuthService', () => {
     createUser: jest.fn(),
     signInUser: jest.fn(),
     findUserByPhoneNumber: jest.fn(),
+    validatePassword: jest.fn(),
+    findUserById: jest.fn(),
   };
 
   const mockDeviceRecognitionService = {
@@ -95,28 +97,40 @@ describe('AuthService', () => {
         });
 
         // Mock successful user creation
-        const mockUser: User = {
-          id: 'test-user-id',
-          username: validCredentials.username,
-          phoneNumber: validCredentials.phoneNumber,
-          tokenBalance: 0,
-          kycStatus: 'pending' as const,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        };
+        mockUserService.createUser.mockImplementation((username, phoneNumber) =>
+          Promise.resolve({
+            user: {
+              id: 'test-user-id',
+              username,
+              phoneNumber,
+              tokenBalance: 0,
+              kycStatus: 'pending' as const,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            },
+          }),
+        );
 
-        const mockAuthResult: AuthResult = {
-          success: true,
-          user: mockUser,
-          token: undefined,
-        };
+        // Mock successful sign in
+        mockUserService.signInUser.mockResolvedValue({
+          user: {
+            id: 'test-user-id',
+            username: validCredentials.username,
+            phoneNumber: validCredentials.phoneNumber,
+            tokenBalance: 0,
+            kycStatus: 'pending' as const,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          },
+          session: {
+            access_token: 'mock-jwt-token',
+          },
+        });
 
-        mockUserService.createUser.mockResolvedValue(mockAuthResult);
-
-        // Mock JWT token generation
+        // Mock JWT token generation (not used in actual flow but kept for compatibility)
         mockJwtService.sign.mockReturnValue('mock-jwt-token');
 
-        const deviceFingerprint: DeviceFingerprint = {
+        const deviceFingerprint = {
           userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
           screenResolution: '1920x1080',
           timezone: 'UTC',
@@ -149,11 +163,9 @@ describe('AuthService', () => {
           validCredentials.cloudflareToken,
           undefined,
         );
-
         expect(
           mockDeviceRecognitionService.validateDevice,
         ).toHaveBeenCalledWith(deviceFingerprint);
-
         expect(mockUserService.createUser).toHaveBeenCalledWith(
           validCredentials.username,
           validCredentials.phoneNumber,
@@ -276,14 +288,16 @@ describe('AuthService', () => {
         createdAt: new Date(),
         updatedAt: new Date(),
       };
+      mockUserService.createUser.mockResolvedValue({ user: mockUser });
 
-      const mockAuthResult: AuthResult = {
-        success: true,
+      // Mock successful sign in
+      mockUserService.signInUser.mockResolvedValue({
         user: mockUser,
-        token: undefined,
-      };
+        session: {
+          access_token: 'mock-jwt-token',
+        },
+      });
 
-      mockUserService.createUser.mockResolvedValue(mockAuthResult);
       mockJwtService.sign.mockReturnValue('mock-jwt-token');
 
       const result = await service.register(validCredentials);
@@ -326,17 +340,22 @@ describe('AuthService', () => {
         updatedAt: new Date(),
       };
 
-      const mockSignInResult: AuthResult = {
-        success: true,
-        user: mockUser,
-        token: 'supabase-token',
-      };
-
       // Mock successful Cloudflare verification
       mockCloudflareService.verifyTurnstileToken.mockResolvedValue(true);
 
+      // Mock user found
+      mockUserService.findUserByPhoneNumber.mockResolvedValue(mockUser);
+
+      // Mock valid password (not used in actual flow)
+      mockUserService.validatePassword.mockResolvedValue(true);
+
       // Mock successful sign in
-      mockUserService.signInUser.mockResolvedValue(mockSignInResult);
+      mockUserService.signInUser.mockResolvedValue({
+        user: mockUser,
+        session: {
+          access_token: 'supabase-token',
+        },
+      });
 
       // Mock device validation
       mockDeviceRecognitionService.validateDevice.mockResolvedValue({
@@ -359,21 +378,16 @@ describe('AuthService', () => {
         cloudflareToken: 'valid-token',
       };
 
-      const mockSignInResult: AuthResult = {
-        success: false,
-        error: 'Invalid credentials',
-      };
-
       // Mock successful Cloudflare verification
       mockCloudflareService.verifyTurnstileToken.mockResolvedValue(true);
 
-      // Mock failed sign in
-      mockUserService.signInUser.mockResolvedValue(mockSignInResult);
+      // Mock user not found
+      mockUserService.findUserByPhoneNumber.mockResolvedValue(null);
 
       const result = await service.login(loginCredentials);
 
       expect(result.success).toBe(false);
-      expect(result.error).toBe('Invalid credentials');
+      expect(result.error).toBe('Invalid phone number or password.');
     });
 
     it('should flag unrecognized device but allow login', async () => {
@@ -403,23 +417,28 @@ describe('AuthService', () => {
         updatedAt: new Date(),
       };
 
-      const mockSignInResult: AuthResult = {
-        success: true,
-        user: mockUser,
-        token: 'supabase-token',
-      };
-
       // Mock successful Cloudflare verification
       mockCloudflareService.verifyTurnstileToken.mockResolvedValue(true);
 
-      // Mock successful sign in
-      mockUserService.signInUser.mockResolvedValue(mockSignInResult);
+      // Mock user found
+      mockUserService.findUserByPhoneNumber.mockResolvedValue(mockUser);
 
-      // Mock unrecognized device
+      // Mock sign in with wrong password (should still succeed in this test)
+      mockUserService.signInUser.mockResolvedValue({
+        user: mockUser,
+        session: {
+          access_token: 'supabase-token',
+        },
+      });
+
+      // Mock device validation - unrecognized device
       mockDeviceRecognitionService.validateDevice.mockResolvedValue({
         isValid: false,
         isSuspicious: false,
       });
+
+      // Mock invalid password (not used in actual flow)
+      mockUserService.validatePassword.mockResolvedValue(false);
 
       const result = await service.login(loginCredentials);
 
