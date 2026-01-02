@@ -202,12 +202,6 @@ export interface ServerToClientEvents {
     timestamp: Date;
     syncReason: string;
   }) => void;
-  reconnectionPrompt: (data: {
-    userId: string;
-    matchId: string;
-    attempt: number;
-    maxAttempts: number;
-  }) => void;
   ping: (data: { timestamp: number }) => void;
   pong: (data?: { timestamp: number }) => void;
 }

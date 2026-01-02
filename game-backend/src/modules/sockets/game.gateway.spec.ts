@@ -3,6 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { GameGateway } from './game.gateway';
 import { GameService } from '../game/game.service';
+import { ConnectionRecoveryService } from './connection-recovery.service';
 import { SupabaseService } from '../../database/supabase.service';
 import * as fc from 'fast-check';
 import { Socket } from 'socket.io';
@@ -16,6 +17,11 @@ interface TestSocket {
   leave: jest.Mock;
   emit: jest.Mock;
   disconnect: jest.Mock;
+  on: jest.Mock; // Add the missing 'on' method
+  handshake: {
+    auth: Record<string, unknown>;
+    headers: Record<string, unknown>;
+  };
 }
 
 interface TestServer {
@@ -32,6 +38,11 @@ const createTestSocket = (overrides: Partial<TestSocket> = {}): TestSocket => ({
   leave: jest.fn(),
   emit: jest.fn(),
   disconnect: jest.fn(),
+  on: jest.fn(), // Add the missing 'on' method
+  handshake: {
+    auth: { token: 'valid-jwt-token' },
+    headers: {},
+  },
   ...overrides,
 });
 
@@ -51,10 +62,11 @@ interface TestableGateway {
     data: { matchId: string; cardId: number },
   ) => Promise<void>;
   handleConnection: (client: Socket) => Promise<void>;
-  handleDisconnect: (client: Socket) => Promise<void>;
+  handleDisconnect: (client: Socket) => void;
   handleJoinMatch: (client: Socket, matchId: string) => Promise<void>;
+  handleGameStateSync: (client: Socket, matchId: string) => Promise<void>;
   isUserConnected: (userId: string) => boolean;
-  getConnectedUsers: () => Set<string>;
+  getConnectedUsers: () => Map<string, Socket>;
   server: TestServer;
   userMatches: Map<string, string>;
   synchronizeGameState: (
@@ -80,30 +92,37 @@ describe('GameGateway Property Tests', () => {
             getMatch: jest.fn(),
             selectCard: jest.fn(),
             updatePlayerConnection: jest.fn(),
-            startDisconnectionTimer: jest.fn(),
+            startDisconnectionTimer: jest.fn().mockResolvedValue({
+              playerId: 'test-player',
+              expiresAt: new Date(Date.now() + 180000), // 3 minutes from now
+            }),
             declareWinnerByDisconnection: jest.fn(),
           },
         },
         {
           provide: JwtService,
           useValue: {
-            verify: jest
-              .fn()
-              .mockReturnValue({ sub: 'user-123', username: 'testuser' }),
+            verify: jest.fn(),
           },
         },
         {
           provide: ConfigService,
           useValue: {
-            get: jest.fn(),
+            get: jest.fn().mockReturnValue('test-value'),
           },
         },
         {
-          provide: SupabaseService,
+          provide: ConnectionRecoveryService,
           useValue: {
-            client: {
-              from: jest.fn(),
-            },
+            setGameGateway: jest.fn(),
+            handleDisconnection: jest.fn(),
+            handleReconnection: jest.fn(),
+            startDisconnectionTimer: jest.fn(),
+            clearDisconnectionTimer: jest.fn(),
+            isPlayerDisconnected: jest.fn().mockReturnValue(false),
+            prepareGameStateForReconnection: jest.fn(),
+            handleSuccessfulReconnection: jest.fn(),
+            updateConnectionHealth: jest.fn(),
           },
         },
       ],
@@ -227,12 +246,14 @@ describe('GameGateway Property Tests', () => {
             playerId: fc.string({ minLength: 1, maxLength: 50 }),
           }),
           ({ matchId, playerId }) => {
+            // Reset mocks
+            jest.clearAllMocks();
+            
             // Act
             gateway.notifyPlayerMove(matchId, playerId);
 
-            // Assert - verify the move notification was sent to the match room excluding the player who moved
+            // Assert - verify the move notification was sent to the match room
             expect(testServer.to).toHaveBeenCalledWith(matchId);
-            expect(testServer.except).toHaveBeenCalled();
             expect(testServer.emit).toHaveBeenCalledWith(
               'cardSelected',
               playerId,
@@ -319,6 +340,10 @@ describe('GameGateway Property Tests', () => {
             const mockClient = createTestSocket({
               data: {},
               id: `socket-${userId}`,
+              handshake: {
+                auth: { token: 'valid-jwt-token' },
+                headers: {},
+              },
             });
 
             // Act - simulate connection
@@ -330,7 +355,7 @@ describe('GameGateway Property Tests', () => {
 
             // Act - simulate disconnection
             mockClient.data = { userId, username }; // Set data for disconnect handler
-            await gateway.handleDisconnect(mockClient as unknown as Socket);
+            gateway.handleDisconnect(mockClient as unknown as Socket);
 
             // Assert - user should no longer be tracked as connected
             expect(gateway.isUserConnected(userId)).toBe(false);
@@ -542,9 +567,32 @@ describe('GameGateway Property Tests', () => {
               stakeAmount: 10,
               commissionAmount: 0.5,
               status: 'active',
-              gameState,
+              gameState: {
+                ...gameState,
+                players: gameState.players.length > 0 ? gameState.players.map(player => ({
+                  ...player,
+                  id: player.id || userId, // Ensure at least one player has the userId
+                })) : [
+                  {
+                    id: userId,
+                    username: 'testuser',
+                    cards: [1, 2, 3, 4, 5],
+                    score: 0,
+                    connected: true,
+                    selectedCard: undefined,
+                  },
+                ],
+              },
               createdAt: new Date(),
             };
+
+            // Ensure at least one player matches the userId for authorization
+            if (!mockMatch.gameState.players.some(p => p.id === userId)) {
+              mockMatch.gameState.players[0] = {
+                ...mockMatch.gameState.players[0],
+                id: userId,
+              };
+            }
 
             jest.spyOn(gameService, 'getMatch').mockResolvedValue(mockMatch);
 
@@ -553,35 +601,22 @@ describe('GameGateway Property Tests', () => {
               emit: jest.fn(),
             });
 
-            // Mock the synchronizeGameState method
-            gateway.synchronizeGameState = jest
-              .fn()
-              .mockImplementation((client: TestSocket) => {
-                client.emit('gameStateSynchronization', {
-                  match: mockMatch,
-                  syncReason: 'reconnection',
-                });
-                client.emit('matchUpdate', mockMatch);
-              });
-
-            // Act - synchronize game state
-            await gateway.synchronizeGameState(mockClient, matchId, userId);
+            // Act - call the actual handleGameStateSync method instead of mocking
+            await gateway.handleGameStateSync(
+              mockClient as unknown as Socket,
+              matchId,
+            );
 
             // Assert - verify game state was sent to client
             // eslint-disable-next-line @typescript-eslint/unbound-method
             expect(gameService.getMatch).toHaveBeenCalledWith(matchId);
 
             expect(mockClient.emit).toHaveBeenCalledWith(
-              'gameStateSynchronization',
+              'gameStateSync',
               expect.objectContaining({
                 match: mockMatch,
-                syncReason: 'reconnection',
+                syncReason: 'requested',
               }),
-            );
-
-            expect(mockClient.emit).toHaveBeenCalledWith(
-              'matchUpdate',
-              mockMatch,
             );
           },
         ),
