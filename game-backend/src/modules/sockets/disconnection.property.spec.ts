@@ -1,17 +1,31 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { GameGateway } from './game.gateway';
+import { GameService } from '../game/game.service';
 import { Socket } from 'socket.io';
 import * as fc from 'fast-check';
 import { GAME_CONSTANTS } from '../../types';
 
 // Test interface to access private properties
-interface TestableGameGateway extends GameGateway {
+interface TestableGameGateway {
   server: any;
   disconnectionTimers: Map<string, NodeJS.Timeout>;
   disconnectedPlayers: Map<string, any>;
   playerSockets: Map<string, Socket>;
   matchPlayers: Map<string, Set<string>>;
   clearDisconnectionTimer: (playerId: string) => void;
+  startDisconnectionTimer: (
+    playerId: string,
+    matchId: string,
+    gameState?: any,
+  ) => any;
+  preserveGameState: (playerId: string, gameState: any) => void;
+  getDisconnectionInfo: (playerId: string) => any;
+  getDisconnectionTimeRemaining: (playerId: string) => number | null;
+  handlePlayerReconnection: (
+    playerId: string,
+    matchId: string,
+  ) => { success: boolean; gameState?: any };
+  isPlayerDisconnectedButActive: (playerId: string) => boolean;
 }
 
 describe('GameGateway Disconnection Property Tests', () => {
@@ -24,10 +38,24 @@ describe('GameGateway Disconnection Property Tests', () => {
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
-      providers: [GameGateway],
+      providers: [
+        GameGateway,
+        {
+          provide: GameService,
+          useValue: {
+            joinMatch: jest.fn(),
+            getMatch: jest.fn(),
+            selectCardForMatch: jest.fn(),
+            updatePlayerConnection: jest.fn(),
+            storeMatch: jest.fn(),
+          },
+        },
+      ],
     }).compile();
 
-    gateway = module.get<GameGateway>(GameGateway) as TestableGameGateway;
+    gateway = module.get<GameGateway>(
+      GameGateway,
+    ) as unknown as TestableGameGateway;
 
     // Mock Socket.io server
     mockServer = {
@@ -53,6 +81,7 @@ describe('GameGateway Disconnection Property Tests', () => {
         secure: false,
         issued: 0,
         url: '',
+        auth: {},
       },
     };
   });

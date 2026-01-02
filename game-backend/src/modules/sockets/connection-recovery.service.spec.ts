@@ -3,7 +3,7 @@ import { ConnectionRecoveryService } from './connection-recovery.service';
 import { GameService } from '../game/game.service';
 import { SupabaseService } from '../../database/supabase.service';
 import * as fc from 'fast-check';
-import { Match, GameState, Player, GAME_CONSTANTS } from '../../types';
+import { Match, GameState, GAME_CONSTANTS } from '../../types';
 
 describe('ConnectionRecoveryService Property Tests', () => {
   let service: ConnectionRecoveryService;
@@ -51,9 +51,9 @@ describe('ConnectionRecoveryService Property Tests', () => {
      *
      * For any connection loss, the system should attempt automatic reconnection.
      */
-    it('should initiate reconnection attempts for any connection failure', async () => {
-      await fc.assert(
-        fc.asyncProperty(
+    it('should initiate reconnection attempts for any connection failure', () => {
+      fc.assert(
+        fc.property(
           fc.record({
             userId: fc
               .string({ minLength: 1, maxLength: 50 })
@@ -66,7 +66,7 @@ describe('ConnectionRecoveryService Property Tests', () => {
                 (s) => s.trim().length > 0 && /^[a-zA-Z0-9_-]+$/.test(s.trim()),
               ),
           }),
-          async ({ userId, matchId }) => {
+          ({ userId, matchId }) => {
             // Arrange
             const mockMatch: Match = {
               id: matchId,
@@ -112,12 +112,12 @@ describe('ConnectionRecoveryService Property Tests', () => {
             service.initializeConnectionHealth(userId);
 
             // Simulate multiple connection failures to trigger unhealthy state
-            await service.handleConnectionFailure(userId, matchId);
-            await service.handleConnectionFailure(userId, matchId);
-            await service.handleConnectionFailure(userId, matchId); // This should trigger reconnection
+            service.handleConnectionFailure(userId, matchId);
+            service.handleConnectionFailure(userId, matchId);
+            service.handleConnectionFailure(userId, matchId); // This should trigger reconnection
 
             // Act - final connection failure that should initiate reconnection
-            await service.handleConnectionFailure(userId, matchId);
+            service.handleConnectionFailure(userId, matchId);
 
             // Assert - reconnection attempt should be tracked
             const attempt = service.getReconnectionAttempt(userId);
@@ -131,9 +131,9 @@ describe('ConnectionRecoveryService Property Tests', () => {
       );
     });
 
-    it('should respect maximum reconnection attempts', async () => {
-      await fc.assert(
-        fc.asyncProperty(
+    it('should respect maximum reconnection attempts', () => {
+      fc.assert(
+        fc.property(
           fc.record({
             userId: fc
               .string({ minLength: 1, maxLength: 50 })
@@ -143,7 +143,7 @@ describe('ConnectionRecoveryService Property Tests', () => {
               .filter((s) => s.trim().length > 0),
             initialAttempts: fc.integer({ min: 0, max: 10 }),
           }),
-          async ({ userId, matchId, initialAttempts }) => {
+          ({ userId, matchId, initialAttempts }) => {
             // Arrange
             const mockMatch: Match = {
               id: matchId,
@@ -187,7 +187,7 @@ describe('ConnectionRecoveryService Property Tests', () => {
 
             // Simulate multiple connection failures
             for (let i = 0; i < Math.min(initialAttempts + 1, 6); i++) {
-              await service.handleConnectionFailure(userId, matchId);
+              service.handleConnectionFailure(userId, matchId);
             }
 
             // Assert - attempt count should not exceed maximum
@@ -398,15 +398,15 @@ describe('ConnectionRecoveryService Property Tests', () => {
   });
 
   describe('Connection Health Management Properties', () => {
-    it('should maintain consistent connection health state', async () => {
-      await fc.assert(
-        fc.asyncProperty(
+    it('should maintain consistent connection health state', () => {
+      fc.assert(
+        fc.property(
           fc.record({
             userId: fc
               .string({ minLength: 1, maxLength: 50 })
               .filter((s) => s.trim().length > 0),
           }),
-          async ({ userId }) => {
+          ({ userId }) => {
             // Act - initialize connection health
             service.initializeConnectionHealth(userId);
 
@@ -446,7 +446,7 @@ describe('ConnectionRecoveryService Property Tests', () => {
             service.initializeConnectionHealth(userId);
 
             // Simulate some connection failures
-            await service.handleConnectionFailure(userId, matchId);
+            service.handleConnectionFailure(userId, matchId);
 
             // Act - handle successful reconnection
             await service.handleSuccessfulReconnection(userId, matchId);

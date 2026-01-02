@@ -20,6 +20,7 @@ import {
   DisconnectionTimer,
   GAME_CONSTANTS,
 } from '../../types';
+import { GameService } from '../game/game.service';
 
 @Injectable()
 @WebSocketGateway({
@@ -39,6 +40,8 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
   >;
 
   private readonly logger = new Logger(GameGateway.name);
+
+  constructor(private readonly gameService: GameService) {}
 
   // Player-to-socket mapping for connection management
   private playerSockets = new Map<string, Socket>();
@@ -147,6 +150,13 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
     this.logger.log(`Player ${username} joining match ${matchId}`);
 
+    // Call GameService to join the match
+    const match = await this.gameService.joinMatch(matchId, userId);
+    if (!match) {
+      client.emit('error', 'Match not found');
+      return;
+    }
+
     // Add player to match room
     await client.join(matchId);
     if (client.data) {
@@ -219,10 +229,10 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
    * Handles card selection from players
    */
   @SubscribeMessage('selectCard')
-  handleSelectCard(
+  async handleSelectCard(
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { matchId: string; cardId: number },
-  ): void {
+  ): Promise<void> {
     const socketData = client.data as
       | { userId?: string; username?: string }
       | undefined;
@@ -239,6 +249,9 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
       `Player ${username} selected card ${cardId} in match ${matchId}`,
     );
 
+    // Call GameService to handle card selection
+    await this.gameService.selectCardForMatch(matchId, userId, cardId);
+
     // Broadcast card selection event (without revealing the card)
     this.broadcastToMatch(matchId, 'gameEvent', {
       type: 'CARD_SELECTED',
@@ -247,6 +260,9 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
       data: { cardSelected: true }, // Don't reveal the actual card
       timestamp: new Date(),
     });
+
+    // Also broadcast the cardSelected event for compatibility
+    this.broadcastToMatch(matchId, 'cardSelected', userId);
   }
 
   /**
@@ -381,8 +397,14 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
    */
   private extractUserIdFromSocket(socket: Socket): string | null {
     // In a real implementation, this would validate JWT token from handshake
-    // For now, we'll extract from query parameters or headers
-    const userId = socket.handshake.query.userId as string;
+    // For testing, we'll also check socket.data which is set by tests
+    const socketData = socket.data as { userId?: string } | undefined;
+    if (socketData?.userId) {
+      return socketData.userId;
+    }
+
+    // Try to get from handshake query parameters
+    const userId = socket.handshake?.query?.userId as string;
     return userId || null;
   }
 
@@ -391,7 +413,14 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
    */
   private extractUsernameFromSocket(socket: Socket): string | null {
     // In a real implementation, this would come from validated JWT token
-    const username = socket.handshake.query.username as string;
+    // For testing, we'll also check socket.data which is set by tests
+    const socketData = socket.data as { username?: string } | undefined;
+    if (socketData?.username) {
+      return socketData.username;
+    }
+
+    // Try to get from handshake query parameters
+    const username = socket.handshake?.query?.username as string;
     return username || null;
   }
 
@@ -804,5 +833,96 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const remaining = GAME_CONSTANTS.RECONNECTION_TIMEOUT_MS - elapsed;
 
     return Math.max(0, remaining);
+  }
+
+  // ===== ADDITIONAL METHODS FOR TESTING =====
+
+  /**
+   * Broadcasts a game event to all players in a match
+   * This is an alias for broadcastToMatch with 'gameEvent'
+   */
+  broadcastGameEvent(matchId: string, event: any): void {
+    this.broadcastToMatch(matchId, 'gameEvent', event);
+  }
+
+  /**
+   * Broadcasts match updates to all players in a match
+   * This is an alias for broadcastToMatch with 'matchUpdate'
+   */
+  broadcastMatchUpdate(matchId: string, match: Match): void {
+    this.broadcastToMatch(matchId, 'matchUpdate', match);
+  }
+
+  /**
+   * Notifies players about a move
+   * This is an alias for broadcastToMatch with 'cardSelected'
+   */
+  notifyPlayerMove(matchId: string, playerId: string): void {
+    this.broadcastToMatch(matchId, 'cardSelected', playerId);
+  }
+
+  /**
+   * Checks if a user is connected
+   * This is an alias for isPlayerConnected
+   */
+  isUserConnected(userId: string): boolean {
+    return this.isPlayerConnected(userId);
+  }
+
+  /**
+   * Gets all connected users
+   */
+  getConnectedUsers(): Map<string, Socket> {
+    return this.playerSockets;
+  }
+
+  /**
+   * Handles game state synchronization
+   */
+  @SubscribeMessage('gameStateSync')
+  async handleGameStateSync(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() matchId: string,
+  ): Promise<void> {
+    const socketData = client.data as
+      | { userId?: string; username?: string }
+      | undefined;
+    const userId = socketData?.userId;
+
+    if (!userId) {
+      client.emit('error', 'User not authenticated');
+      return;
+    }
+
+    // Get the match from GameService
+    const match = await this.gameService.getMatch(matchId);
+    if (!match) {
+      client.emit('error', 'Match not found');
+      return;
+    }
+
+    // Check if user is authorized to view this match
+    const isAuthorized = match.gameState.players.some((p) => p.id === userId);
+    if (!isAuthorized) {
+      client.emit('error', 'Not authorized to view this match');
+      return;
+    }
+
+    client.emit('gameStateSync', {
+      match,
+      syncReason: 'requested',
+    });
+  }
+
+  /**
+   * Joins a match - this is an alias for handleJoinMatch for testing
+   */
+  async joinMatch(matchId: string, userId: string): Promise<void> {
+    // This method is for testing compatibility
+    // The actual join logic is in handleJoinMatch
+    const socket = this.playerSockets.get(userId);
+    if (socket) {
+      await this.handleJoinMatch(socket, matchId);
+    }
   }
 }

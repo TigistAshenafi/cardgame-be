@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { GameGateway } from './game.gateway';
+import { GameService } from '../game/game.service';
 import { Socket } from 'socket.io';
 import * as fc from 'fast-check';
 import {
@@ -36,7 +37,19 @@ describe('GameGateway Property Tests', () => {
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
-      providers: [GameGateway],
+      providers: [
+        GameGateway,
+        {
+          provide: GameService,
+          useValue: {
+            joinMatch: jest.fn(),
+            getMatch: jest.fn(),
+            selectCardForMatch: jest.fn(),
+            updatePlayerConnection: jest.fn(),
+            storeMatch: jest.fn(),
+          },
+        },
+      ],
     }).compile();
 
     gateway = module.get<GameGateway>(

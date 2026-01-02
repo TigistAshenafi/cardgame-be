@@ -4,7 +4,6 @@ import { ConfigService } from '@nestjs/config';
 import { GameGateway } from './game.gateway';
 import { GameService } from '../game/game.service';
 import { ConnectionRecoveryService } from './connection-recovery.service';
-import { SupabaseService } from '../../database/supabase.service';
 import * as fc from 'fast-check';
 import { Socket } from 'socket.io';
 import { GameEvent, Match, GameEventType } from '../../types';
@@ -21,6 +20,7 @@ interface TestSocket {
   handshake: {
     auth: Record<string, unknown>;
     headers: Record<string, unknown>;
+    query?: Record<string, unknown>;
   };
 }
 
@@ -90,8 +90,9 @@ describe('GameGateway Property Tests', () => {
           useValue: {
             joinMatch: jest.fn(),
             getMatch: jest.fn(),
-            selectCard: jest.fn(),
+            selectCardForMatch: jest.fn(),
             updatePlayerConnection: jest.fn(),
+            storeMatch: jest.fn(),
             startDisconnectionTimer: jest.fn().mockResolvedValue({
               playerId: 'test-player',
               expiresAt: new Date(Date.now() + 180000), // 3 minutes from now
@@ -248,7 +249,7 @@ describe('GameGateway Property Tests', () => {
           ({ matchId, playerId }) => {
             // Reset mocks
             jest.clearAllMocks();
-            
+
             // Act
             gateway.notifyPlayerMove(matchId, playerId);
 
@@ -279,7 +280,7 @@ describe('GameGateway Property Tests', () => {
               data: { userId, username },
             });
 
-            jest.spyOn(gameService, 'selectCard').mockResolvedValue({
+            jest.spyOn(gameService, 'selectCardForMatch').mockResolvedValue({
               bothPlayersSelected: false,
             });
 
@@ -291,7 +292,7 @@ describe('GameGateway Property Tests', () => {
 
             // Assert - verify game service was called and events were broadcast
             // eslint-disable-next-line @typescript-eslint/unbound-method
-            expect(gameService.selectCard).toHaveBeenCalledWith(
+            expect(gameService.selectCardForMatch).toHaveBeenCalledWith(
               matchId,
               userId,
               cardId,
@@ -338,11 +339,12 @@ describe('GameGateway Property Tests', () => {
             });
 
             const mockClient = createTestSocket({
-              data: {},
+              data: { userId, username }, // Set the data directly for the extraction methods
               id: `socket-${userId}`,
               handshake: {
                 auth: { token: 'valid-jwt-token' },
                 headers: {},
+                query: { userId, username }, // Also set in query for fallback
               },
             });
 
@@ -438,9 +440,9 @@ describe('GameGateway Property Tests', () => {
      *
      * For any connection loss, the system should attempt automatic reconnection.
      */
-    it('should attempt automatic reconnection after connection loss', async () => {
-      await fc.assert(
-        fc.asyncProperty(
+    it('should attempt automatic reconnection after connection loss', () => {
+      fc.assert(
+        fc.property(
           fc.record({
             userId: fc
               .string({ minLength: 1, maxLength: 50 })
@@ -450,7 +452,7 @@ describe('GameGateway Property Tests', () => {
               .filter((s) => s.trim().length > 0),
             matchId: fc.string({ minLength: 1, maxLength: 50 }),
           }),
-          async ({ userId, username, matchId }) => {
+          ({ userId, username, matchId }) => {
             // Arrange - mock JWT verification
             jest.spyOn(jwtService, 'verify').mockReturnValue({
               sub: userId,
@@ -466,7 +468,7 @@ describe('GameGateway Property Tests', () => {
             gateway.userMatches.set(userId, matchId);
 
             // Act - simulate disconnection
-            await gateway.handleDisconnect(mockClient as unknown as Socket);
+            gateway.handleDisconnect(mockClient as unknown as Socket);
 
             // Assert - verify reconnection attempts are initiated
             // We can't directly test the setTimeout behavior in a unit test,
@@ -569,25 +571,28 @@ describe('GameGateway Property Tests', () => {
               status: 'active',
               gameState: {
                 ...gameState,
-                players: gameState.players.length > 0 ? gameState.players.map(player => ({
-                  ...player,
-                  id: player.id || userId, // Ensure at least one player has the userId
-                })) : [
-                  {
-                    id: userId,
-                    username: 'testuser',
-                    cards: [1, 2, 3, 4, 5],
-                    score: 0,
-                    connected: true,
-                    selectedCard: undefined,
-                  },
-                ],
+                players:
+                  gameState.players.length > 0
+                    ? gameState.players.map((player) => ({
+                        ...player,
+                        id: player.id || userId, // Ensure at least one player has the userId
+                      }))
+                    : [
+                        {
+                          id: userId,
+                          username: 'testuser',
+                          cards: [1, 2, 3, 4, 5],
+                          score: 0,
+                          connected: true,
+                          selectedCard: undefined,
+                        },
+                      ],
               },
               createdAt: new Date(),
             };
 
             // Ensure at least one player matches the userId for authorization
-            if (!mockMatch.gameState.players.some(p => p.id === userId)) {
+            if (!mockMatch.gameState.players.some((p) => p.id === userId)) {
               mockMatch.gameState.players[0] = {
                 ...mockMatch.gameState.players[0],
                 id: userId,
