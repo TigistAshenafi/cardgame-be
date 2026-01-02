@@ -9,10 +9,7 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import { AuthService } from './auth.service';
-import {
-  RegisterDto,
-  LoginDto,
-} from './dto/auth.dto';
+import { RegisterDto, LoginDto } from './dto/auth.dto';
 import { Public } from './decorators/public.decorator';
 import { GetUser } from './decorators/user.decorator';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
@@ -66,7 +63,7 @@ export class AuthController {
 
   @Public()
   @Get('cloudflare/challenge')
-  async getCloudflareChallenge(): Promise<ApiResponse<{ siteKey: string }>> {
+  getCloudflareChallenge(): ApiResponse<{ siteKey: string }> {
     try {
       const challenge = this.authService.initializeCloudflareChallenge();
 
@@ -75,11 +72,11 @@ export class AuthController {
         data: challenge,
         message: 'Cloudflare challenge initialized',
       };
-    } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
+    } catch (error) {
+      const errorObj = error as { message?: string };
       return {
         success: false,
-        error: errorMessage,
+        error: errorObj.message || 'Unknown error',
       };
     }
   }
@@ -108,11 +105,11 @@ export class AuthController {
         data: result,
         message: 'Device verification completed',
       };
-    } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
+    } catch (error) {
+      const errorObj = error as { message?: string };
       return {
         success: false,
-        error: errorMessage,
+        error: errorObj.message || 'Unknown error',
       };
     }
   }
@@ -124,22 +121,6 @@ export class AuthController {
       success: true,
       data: user,
       message: 'Profile retrieved successfully',
-    };
-  }
-
-  @UseGuards(JwtAuthGuard)
-  @Post('refresh')
-  @HttpCode(HttpStatus.OK)
-  refreshToken(
-    @GetUser() user: User,
-  ): ApiResponse<{ token: string }> {
-    // Generate a new token with the current user data
-    const newToken = this.authService.refreshUserToken(user);
-
-    return {
-      success: true,
-      data: { token: newToken },
-      message: 'Token refreshed successfully',
     };
   }
 }

@@ -7,10 +7,9 @@ import type { DeviceFingerprint } from '../../types';
 
 describe('DeviceRecognitionService', () => {
   let service: DeviceRecognitionService;
-  let supabaseService: SupabaseService;
 
   const mockSupabaseService = {
-    getAdminClient: jest.fn(),
+    getClient: jest.fn(),
   };
 
   const mockSupabaseClient = {
@@ -32,7 +31,7 @@ describe('DeviceRecognitionService', () => {
     supabaseService = module.get<SupabaseService>(SupabaseService);
 
     // Setup default mock behavior
-    mockSupabaseService.getAdminClient.mockReturnValue(mockSupabaseClient);
+    mockSupabaseService.getClient.mockReturnValue(mockSupabaseClient);
   });
 
   beforeEach(() => {

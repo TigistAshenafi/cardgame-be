@@ -102,6 +102,8 @@ export type GameEventType =
   | 'CARDS_REVEALED'
   | 'ROUND_COMPLETE'
   | 'MATCH_COMPLETE'
+  | 'MATCH_UPDATE'
+  | 'MATCH_CANCELLED'
   | 'PLAYER_DISCONNECTED'
   | 'PLAYER_RECONNECTED'
   | 'TIMER_STARTED'
@@ -217,6 +219,7 @@ export interface ClientToServerEvents {
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export interface InterServerEvents {
   // Events between server instances (for scaling)
+  ping: () => void;
 }
 
 export interface SocketData {

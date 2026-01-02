@@ -3,7 +3,7 @@ import type { User } from '../../../types';
 
 export const GetUser = createParamDecorator(
   (_data: unknown, ctx: ExecutionContext): User => {
-    const request = ctx.switchToHttp().getRequest<{ user: User }>();
+    const request = ctx.switchToHttp().getRequest();
     return request.user;
   },
 );

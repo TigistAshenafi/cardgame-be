@@ -17,9 +17,9 @@ import { JwtStrategy } from './strategies/jwt.strategy';
     JwtModule.registerAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => ({
-        secret: configService.getOrThrow<string>('JWT_SECRET'),
+        secret: configService.getOrThrow<string>('database.supabaseJwtSecret'),
         signOptions: {
-          expiresIn: '24h',
+          expiresIn: '24h', // This won't be used since Supabase handles token expiration
         },
       }),
       inject: [ConfigService],

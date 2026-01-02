@@ -7,14 +7,12 @@ import type { DeviceFingerprint } from '../../types';
 describe('UserService', () => {
   let service: UserService;
   let mockSupabaseService: {
-    getAdminClient: jest.Mock;
     getClient: jest.Mock;
   };
 
   beforeEach(async () => {
     // Create a comprehensive mock for SupabaseService
     mockSupabaseService = {
-      getAdminClient: jest.fn(),
       getClient: jest.fn(),
     };
 
@@ -65,7 +63,7 @@ describe('UserService', () => {
         }),
       };
 
-      mockSupabaseService.getAdminClient.mockReturnValue(mockClient);
+      mockSupabaseService.getClient.mockReturnValue(mockClient);
 
       await expect(
         service.createUser(
@@ -124,7 +122,7 @@ describe('UserService', () => {
         }),
       };
 
-      mockSupabaseService.getAdminClient.mockReturnValue(mockClient);
+      mockSupabaseService.getClient.mockReturnValue(mockClient);
 
       const result = await service.createUser(
         'newuser',
@@ -160,7 +158,7 @@ describe('UserService', () => {
         }),
       };
 
-      mockSupabaseService.getAdminClient.mockReturnValue(mockClient);
+      mockSupabaseService.getClient.mockReturnValue(mockClient);
 
       const result = await service.findUserByPhoneNumber(phoneNumber);
 
@@ -183,7 +181,7 @@ describe('UserService', () => {
         }),
       };
 
-      mockSupabaseService.getAdminClient.mockReturnValue(mockClient);
+      mockSupabaseService.getClient.mockReturnValue(mockClient);
 
       const result = await service.findUserByPhoneNumber(phoneNumber);
 
@@ -210,7 +208,7 @@ describe('UserService', () => {
         }),
       };
 
-      mockSupabaseService.getAdminClient.mockReturnValue(mockClient);
+      mockSupabaseService.getClient.mockReturnValue(mockClient);
 
       const result = await service.findUserById(userId);
 
@@ -248,7 +246,7 @@ describe('UserService', () => {
         }),
       };
 
-      mockSupabaseService.getAdminClient.mockReturnValue(mockClient);
+      mockSupabaseService.getClient.mockReturnValue(mockClient);
 
       const result = await service.verifyToken(token);
 
@@ -269,7 +267,7 @@ describe('UserService', () => {
         },
       };
 
-      mockSupabaseService.getAdminClient.mockReturnValue(mockClient);
+      mockSupabaseService.getClient.mockReturnValue(mockClient);
 
       const result = await service.verifyToken(token);
 
@@ -289,7 +287,7 @@ describe('UserService', () => {
         }),
       };
 
-      mockSupabaseService.getAdminClient.mockReturnValue(mockClient);
+      mockSupabaseService.getClient.mockReturnValue(mockClient);
 
       await expect(
         service.updateTokenBalance(userId, newBalance),
@@ -310,7 +308,7 @@ describe('UserService', () => {
         }),
       };
 
-      mockSupabaseService.getAdminClient.mockReturnValue(mockClient);
+      mockSupabaseService.getClient.mockReturnValue(mockClient);
 
       await expect(
         service.updateKycStatus(userId, status, documentUrl),

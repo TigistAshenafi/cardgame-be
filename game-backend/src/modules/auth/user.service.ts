@@ -4,8 +4,8 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { SupabaseService } from '../../database/supabase.service';
-import { User, DeviceFingerprint, AuthResult } from '../../types';
-import { DbUserProfile } from '../../types/database.types';
+import { User, DeviceFingerprint } from '../../types';
+import * as crypto from 'crypto';
 
 @Injectable()
 export class UserService {
@@ -16,187 +16,132 @@ export class UserService {
     phoneNumber: string,
     password: string,
     deviceFingerprint: DeviceFingerprint,
-  ): Promise<AuthResult> {
-    const client = this.supabaseService.getAdminClient();
+  ): Promise<{ user: User }> {
+    const client = this.supabaseService.getClient();
 
-    // Check if username already exists in our custom users table
-    const { data: existingUsername } = await client
-      .from('user_profiles')
-      .select('id')
-      .eq('username', username)
-      .single();
+    // Check if username already exists using Supabase Auth user metadata
+    const { data: existingUsers } = await client.auth.admin.listUsers();
+    const usernameExists = existingUsers.users.some(
+      (user: { user_metadata?: { username?: string } }) =>
+        user.user_metadata?.username === username,
+    );
 
-    if (existingUsername) {
+    if (usernameExists) {
       throw new ConflictException('Username already exists');
     }
 
-    try {
-      // Create user with Supabase Auth - let Supabase handle everything
-      const { data: authData, error: authError } =
-        await client.auth.admin.createUser({
-          phone: phoneNumber,
-          password,
-          phone_confirm: true,
-          user_metadata: {
-            username: username,
-          },
-        });
-
-      if (authError || !authData?.user) {
-        throw new BadRequestException(
-          `Failed to create user: ${authError?.message || 'No user returned'}`,
-        );
-      }
-
-      // Create user profile in our custom table
-      const profileResult = await client
-        .from('user_profiles')
-        .insert({
-          id: authData.user.id,
-          username,
-          phone_number: phoneNumber,
+    // Create user with Supabase Auth - store everything in user_metadata
+    const { data: authData, error: authError } =
+      await client.auth.admin.createUser({
+        phone: phoneNumber,
+        password,
+        phone_confirm: true,
+        user_metadata: {
+          username: username,
           token_balance: 0,
-          kyc_status: 'pending' as const,
-        })
-        .select()
-        .single();
+          kyc_status: 'pending',
+        },
+      });
 
-      if (profileResult.error || !profileResult.data) {
-        // Cleanup: delete the auth user if profile creation fails
-        await client.auth.admin.deleteUser(authData.user.id);
-        throw new BadRequestException(
-          `Failed to create user profile: ${profileResult.error?.message || 'No profile returned'}`,
-        );
-      }
-
-      // Store device fingerprint
-      await this.storeDeviceFingerprint(authData.user.id, deviceFingerprint);
-
-      // For user creation, we'll return success without a token
-      // The client should then sign in to get a proper session
-      return {
-        success: true,
-        user: this.mapDatabaseUserToUser(profileResult.data as DbUserProfile),
-        token: undefined, // Client needs to sign in after registration
-      };
-    } catch (error) {
-      if (
-        error instanceof ConflictException ||
-        error instanceof BadRequestException
-      ) {
-        throw error;
-      }
-      throw new BadRequestException('Failed to create user account');
+    if (authError) {
+      throw new BadRequestException(
+        `Failed to create user: ${authError.message}`,
+      );
     }
+
+    // Store device fingerprint
+    await this.storeDeviceFingerprint(authData.user.id, deviceFingerprint);
+
+    return {
+      user: this.mapSupabaseUserToUser(authData.user),
+    };
   }
 
   async signInUser(
     phoneNumber: string,
     password: string,
     deviceFingerprint: DeviceFingerprint,
-  ): Promise<AuthResult> {
-    // Use regular client for sign in (not admin)
+  ): Promise<{ user: User; session: any }> {
     const client = this.supabaseService.getClient();
 
-    try {
-      // Let Supabase handle authentication completely
-      const { data: authData, error: authError } =
-        await client.auth.signInWithPassword({
-          phone: phoneNumber,
-          password,
-        });
+    // Let Supabase handle authentication completely
+    const { data: authData, error: authError } =
+      await client.auth.signInWithPassword({
+        phone: phoneNumber,
+        password,
+      });
 
-      if (authError || !authData?.user || !authData?.session) {
-        return {
-          success: false,
-          error: 'Invalid credentials',
-        };
-      }
-
-      // Get user profile
-      const user = await this.findUserById(authData.user.id);
-      if (!user) {
-        return {
-          success: false,
-          error: 'User profile not found',
-        };
-      }
-
-      // Store/update device fingerprint
-      await this.storeDeviceFingerprint(authData.user.id, deviceFingerprint);
-
-      return {
-        success: true,
-        user,
-        token: authData.session.access_token,
-      };
-    } catch {
-      return {
-        success: false,
-        error: 'Login failed',
-      };
+    if (authError) {
+      throw new BadRequestException('Invalid credentials');
     }
+
+    // Store/update device fingerprint
+    await this.storeDeviceFingerprint(authData.user.id, deviceFingerprint);
+
+    return {
+      user: this.mapSupabaseUserToUser(authData.user),
+      session: authData.session, // Return the full session object
+    };
   }
 
   async findUserByPhoneNumber(phoneNumber: string): Promise<User | null> {
-    const client = this.supabaseService.getAdminClient();
+    const client = this.supabaseService.getClient();
 
-    const userResult = await client
-      .from('user_profiles')
-      .select('*')
-      .eq('phone_number', phoneNumber)
-      .single();
+    // Search users by phone number in Supabase Auth
+    const { data: users } = await client.auth.admin.listUsers();
+    const user = users.users.find(
+      (u: { phone?: string }) => u.phone === phoneNumber,
+    );
 
-    if (userResult.error || !userResult.data) {
+    if (!user) {
       return null;
     }
 
-    return this.mapDatabaseUserToUser(userResult.data as DbUserProfile);
+    return this.mapSupabaseUserToUser(user);
   }
 
   async findUserById(id: string): Promise<User | null> {
-    const client = this.supabaseService.getAdminClient();
+    const client = this.supabaseService.getClient();
 
-    const userResult = await client
-      .from('user_profiles')
-      .select('*')
-      .eq('id', id)
-      .single();
+    const { data: user, error } = await client.auth.admin.getUserById(id);
 
-    if (userResult.error || !userResult.data) {
+    if (error || !user.user) {
       return null;
     }
 
-    return this.mapDatabaseUserToUser(userResult.data as DbUserProfile);
+    return this.mapSupabaseUserToUser(user.user);
   }
 
   async verifyToken(token: string): Promise<User | null> {
-    const client = this.supabaseService.getAdminClient();
+    const client = this.supabaseService.getClient();
 
-    try {
-      // Let Supabase verify the JWT token
-      const { data, error } = await client.auth.getUser(token);
+    // Let Supabase verify the JWT token
+    const {
+      data: { user: authUser },
+      error,
+    } = await client.auth.getUser(token);
 
-      if (error || !data?.user) {
-        return null;
-      }
-
-      // Get user profile
-      return this.findUserById(data.user.id);
-    } catch {
+    if (error || !data?.user) {
       return null;
     }
+
+    return this.mapSupabaseUserToUser(authUser);
   }
 
   async updateTokenBalance(userId: string, newBalance: number): Promise<void> {
-    const client = this.supabaseService.getAdminClient();
+    const client = this.supabaseService.getClient();
 
-    const { error } = await client
-      .from('user_profiles')
-      .update({ token_balance: newBalance })
-      .eq('id', userId);
+    // Update user metadata in Supabase Auth
+    const { error } = await client.auth.admin.updateUserById(userId, {
+      user_metadata: {
+        token_balance: newBalance,
+      },
+    });
 
     if (error) {
+      throw new BadRequestException(
+        `Failed to update token balance: ${error.message}`,
+      );
       throw new BadRequestException(
         `Failed to update token balance: ${error.message}`,
       );
@@ -208,17 +153,18 @@ export class UserService {
     status: 'pending' | 'approved' | 'rejected',
     documentUrl?: string,
   ): Promise<void> {
-    const client = this.supabaseService.getAdminClient();
+    const client = this.supabaseService.getClient();
 
-    const updateData: Partial<DbUserProfile> = { kyc_status: status };
+    const updateData: { kyc_status: string; kyc_document_url?: string } = {
+      kyc_status: status,
+    };
     if (documentUrl) {
       updateData.kyc_document_url = documentUrl;
     }
 
-    const { error } = await client
-      .from('user_profiles')
-      .update(updateData)
-      .eq('id', userId);
+    const { error } = await client.auth.admin.updateUserById(userId, {
+      user_metadata: updateData,
+    });
 
     if (error) {
       throw new BadRequestException(
@@ -231,11 +177,15 @@ export class UserService {
     userId: string,
     deviceFingerprint: DeviceFingerprint,
   ): Promise<void> {
-    const client = this.supabaseService.getAdminClient();
+    const client = this.supabaseService.getClient();
+
+    // Create a consistent hash of the fingerprint
+    const fingerprintHash = this.createFingerprintHash(deviceFingerprint);
 
     const { error } = await client.from('device_fingerprints').insert({
       user_id: userId,
       fingerprint_data: deviceFingerprint,
+      fingerprint_hash: fingerprintHash,
       is_suspicious: false,
     });
 
@@ -246,16 +196,50 @@ export class UserService {
     }
   }
 
-  private mapDatabaseUserToUser(dbUser: DbUserProfile): User {
+  private createFingerprintHash(fingerprint: DeviceFingerprint): string {
+    // Create a consistent hash from the fingerprint data
+    const fingerprintString = [
+      fingerprint.userAgent,
+      fingerprint.screenResolution,
+      fingerprint.timezone,
+      fingerprint.language,
+      fingerprint.platform,
+      fingerprint.webglRenderer,
+      fingerprint.canvasFingerprint,
+      fingerprint.audioFingerprint,
+    ].join('|');
+
+    return crypto.createHash('sha256').update(fingerprintString).digest('hex');
+  }
+
+  private mapSupabaseUserToUser(supabaseUser: {
+    id: string;
+    user_metadata?: {
+      username?: string;
+      token_balance?: string | number;
+      kyc_status?: string;
+      kyc_document_url?: string;
+    };
+    phone?: string;
+    created_at: string;
+    updated_at?: string;
+  }): User {
+    const metadata = supabaseUser.user_metadata || {};
+    const kycStatus = metadata.kyc_status as
+      | 'pending'
+      | 'approved'
+      | 'rejected'
+      | undefined;
+
     return {
-      id: dbUser.id,
-      username: dbUser.username,
-      phoneNumber: dbUser.phone_number,
-      tokenBalance: parseFloat(dbUser.token_balance.toString()) || 0,
-      kycStatus: dbUser.kyc_status,
-      kycDocumentUrl: dbUser.kyc_document_url,
-      createdAt: new Date(dbUser.created_at),
-      updatedAt: new Date(dbUser.updated_at),
+      id: supabaseUser.id,
+      username: metadata.username || '',
+      phoneNumber: supabaseUser.phone || '',
+      tokenBalance: parseFloat(String(metadata.token_balance)) || 0,
+      kycStatus: kycStatus || 'pending',
+      kycDocumentUrl: metadata.kyc_document_url,
+      createdAt: new Date(supabaseUser.created_at),
+      updatedAt: new Date(supabaseUser.updated_at || supabaseUser.created_at),
     };
   }
 }

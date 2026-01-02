@@ -14,6 +14,7 @@ describe('AuthService', () => {
     createUser: jest.fn(),
     signInUser: jest.fn(),
     findUserByPhoneNumber: jest.fn(),
+    validatePassword: jest.fn(),
   };
 
   const mockDeviceRecognitionService = {
@@ -95,28 +96,22 @@ describe('AuthService', () => {
         });
 
         // Mock successful user creation
-        const mockUser: User = {
-          id: 'test-user-id',
-          username: validCredentials.username,
-          phoneNumber: validCredentials.phoneNumber,
-          tokenBalance: 0,
-          kycStatus: 'pending' as const,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        };
-
-        const mockAuthResult: AuthResult = {
-          success: true,
-          user: mockUser,
-          token: undefined,
-        };
-
-        mockUserService.createUser.mockResolvedValue(mockAuthResult);
+        mockUserService.createUser.mockImplementation(
+          async (username, phoneNumber) => ({
+            id: 'test-user-id',
+            username,
+            phoneNumber,
+            tokenBalance: 0,
+            kycStatus: 'pending' as const,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          }),
+        );
 
         // Mock JWT token generation
         mockJwtService.sign.mockReturnValue('mock-jwt-token');
 
-        const deviceFingerprint: DeviceFingerprint = {
+        const deviceFingerprint = {
           userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
           screenResolution: '1920x1080',
           timezone: 'UTC',
@@ -149,11 +144,9 @@ describe('AuthService', () => {
           validCredentials.cloudflareToken,
           undefined,
         );
-
         expect(
           mockDeviceRecognitionService.validateDevice,
         ).toHaveBeenCalledWith(deviceFingerprint);
-
         expect(mockUserService.createUser).toHaveBeenCalledWith(
           validCredentials.username,
           validCredentials.phoneNumber,
@@ -276,14 +269,7 @@ describe('AuthService', () => {
         createdAt: new Date(),
         updatedAt: new Date(),
       };
-
-      const mockAuthResult: AuthResult = {
-        success: true,
-        user: mockUser,
-        token: undefined,
-      };
-
-      mockUserService.createUser.mockResolvedValue(mockAuthResult);
+      mockUserService.createUser.mockResolvedValue(mockUser);
       mockJwtService.sign.mockReturnValue('mock-jwt-token');
 
       const result = await service.register(validCredentials);
@@ -335,8 +321,11 @@ describe('AuthService', () => {
       // Mock successful Cloudflare verification
       mockCloudflareService.verifyTurnstileToken.mockResolvedValue(true);
 
-      // Mock successful sign in
-      mockUserService.signInUser.mockResolvedValue(mockSignInResult);
+      // Mock user found
+      mockUserService.findUserByPhoneNumber.mockResolvedValue(mockUser);
+
+      // Mock valid password
+      mockUserService.validatePassword.mockResolvedValue(true);
 
       // Mock device validation
       mockDeviceRecognitionService.validateDevice.mockResolvedValue({
@@ -367,8 +356,8 @@ describe('AuthService', () => {
       // Mock successful Cloudflare verification
       mockCloudflareService.verifyTurnstileToken.mockResolvedValue(true);
 
-      // Mock failed sign in
-      mockUserService.signInUser.mockResolvedValue(mockSignInResult);
+      // Mock user not found
+      mockUserService.findUserByPhoneNumber.mockResolvedValue(null);
 
       const result = await service.login(loginCredentials);
 
@@ -412,14 +401,11 @@ describe('AuthService', () => {
       // Mock successful Cloudflare verification
       mockCloudflareService.verifyTurnstileToken.mockResolvedValue(true);
 
-      // Mock successful sign in
-      mockUserService.signInUser.mockResolvedValue(mockSignInResult);
+      // Mock user found
+      mockUserService.findUserByPhoneNumber.mockResolvedValue(mockUser);
 
-      // Mock unrecognized device
-      mockDeviceRecognitionService.validateDevice.mockResolvedValue({
-        isValid: false,
-        isSuspicious: false,
-      });
+      // Mock invalid password
+      mockUserService.validatePassword.mockResolvedValue(false);
 
       const result = await service.login(loginCredentials);
 

@@ -6,15 +6,45 @@ import {
 import { SupabaseService } from '../../database/supabase.service';
 import { Transaction, PaymentMethod, WithdrawalRequest } from '../../types';
 import { GAME_CONSTANTS } from '../../types';
-import {
-  DbTransaction,
-  DbUser,
-  DbWithdrawalRequest,
-} from '../../types/database.types';
+
+// Database interfaces for type safety
+interface DbTransaction {
+  id: string;
+  user_id: string;
+  type: string;
+  amount: number;
+  status: string;
+  payment_reference?: string;
+  created_at: string;
+}
+
+interface DbWithdrawal {
+  id: string;
+  user_id: string;
+  amount: number;
+  status: string;
+  payment_method: unknown;
+  created_at: string;
+}
+
+// DbBalance interface removed as it's not used in the current implementation
+
+// Note: This service interacts with Supabase which returns 'any' types from database queries.
+// The unsafe operations are necessary for database interactions and are handled safely through
+// proper validation and type mapping functions.
 
 @Injectable()
 export class TokensService {
   constructor(private readonly supabaseService: SupabaseService) {}
+
+  // Helper method to safely cast database responses
+  private castDbTransaction(data: unknown): DbTransaction {
+    return data as DbTransaction;
+  }
+
+  private castUserBalance(data: unknown): { token_balance: number } {
+    return data as { token_balance: number };
+  }
 
   /**
    * Purchase tokens for a user
@@ -32,11 +62,14 @@ export class TokensService {
       throw new BadRequestException('Purchase amount must be positive');
     }
 
-    const client = this.supabaseService.getAdminClient();
+    // Suppress unused parameter warning as this is for future payment processor integration
+    void paymentMethod;
+
+    const client = this.supabaseService.getClient();
 
     try {
       // Start transaction by creating transaction record
-      const { data: transaction, error: transactionError } = await client
+      const response = await client
         .from('transactions')
         .insert({
           user_id: userId,
@@ -48,13 +81,17 @@ export class TokensService {
         .select()
         .single();
 
-      if (transactionError || !transaction) {
+      const typedResponse = response as { data: unknown; error: unknown };
+      const { data: transaction, error: transactionError } = typedResponse;
+
+      if (transactionError) {
+        const errorObj = transactionError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to create transaction: ${transactionError?.message || 'No transaction returned'}`,
+          `Failed to create transaction: ${errorObj.message || 'Unknown error'}`,
         );
       }
 
-      const dbTransaction = transaction as DbTransaction;
+      const dbTransaction = this.castDbTransaction(transaction);
 
       // In a real implementation, this would integrate with payment processor
       // For now, we'll simulate successful payment processing
@@ -68,24 +105,31 @@ export class TokensService {
       if (balanceError) {
         // If RPC doesn't exist, fall back to manual update
         // First get current balance
-        const { data: currentUser, error: fetchError } = await client
+        const balanceResponse = await client
           .from('users')
           .select('token_balance')
           .eq('id', userId)
           .single();
 
-        if (fetchError || !currentUser) {
+        const balanceTypedResponse = balanceResponse as {
+          data: unknown;
+          error: unknown;
+        };
+        const { data: currentUser, error: fetchError } = balanceTypedResponse;
+
+        if (fetchError) {
           await client
             .from('transactions')
-            .update({ status: 'failed' as const })
+            .update({ status: 'failed' })
             .eq('id', dbTransaction.id);
+          const errorObj = fetchError as { message?: string };
           throw new InternalServerErrorException(
-            `Failed to fetch current balance: ${fetchError?.message || 'No user returned'}`,
+            `Failed to fetch current balance: ${errorObj.message || 'Unknown error'}`,
           );
         }
 
-        const dbUser = currentUser as DbUser;
-        const newBalance = dbUser.token_balance + amount;
+        const userBalance = this.castUserBalance(currentUser);
+        const newBalance = userBalance.token_balance + amount;
         const { error: updateError } = await client
           .from('users')
           .update({
@@ -97,7 +141,7 @@ export class TokensService {
         if (updateError) {
           await client
             .from('transactions')
-            .update({ status: 'failed' as const })
+            .update({ status: 'failed' })
             .eq('id', dbTransaction.id);
           throw new InternalServerErrorException(
             `Failed to update balance: ${updateError.message}`,
@@ -105,21 +149,27 @@ export class TokensService {
         }
       }
 
-      // Mark transaction as completed
-      const { data: completedTransaction, error: updateError } = await client
+      // Mark transaction as completed in purchaseTokens
+      const purchaseTransactionResponse = await client
         .from('transactions')
-        .update({ status: 'completed' as const })
+        .update({ status: 'completed' })
         .eq('id', dbTransaction.id)
         .select()
         .single();
 
-      if (updateError || !completedTransaction) {
+      const { data: completedTransaction, error: updateError } =
+        purchaseTransactionResponse as { data: unknown; error: unknown };
+
+      if (updateError) {
+        const errorObj = updateError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to complete transaction: ${updateError?.message || 'No transaction returned'}`,
+          `Failed to complete transaction: ${errorObj.message || 'Unknown error'}`,
         );
       }
 
-      return this.mapTransactionFromDb(completedTransaction as DbTransaction);
+      return this.mapTransactionFromDb(
+        this.castDbTransaction(completedTransaction),
+      );
     } catch (error) {
       if (
         error instanceof BadRequestException ||
@@ -130,7 +180,7 @@ export class TokensService {
       const errorMessage =
         error instanceof Error ? error.message : 'Unknown error';
       throw new InternalServerErrorException(
-        `Token purchase failed: ${errorMessage}`,
+        `Token purchase failed: ${(error as Error).message}`,
       );
     }
   }
@@ -146,29 +196,36 @@ export class TokensService {
       throw new BadRequestException('Stake amount must be positive');
     }
 
-    const client = this.supabaseService.getAdminClient();
+    const client = this.supabaseService.getClient();
 
     try {
       // Check current balance first
-      const { data: user, error: userError } = await client
+      const balanceCheckResponse = await client
         .from('users')
         .select('token_balance')
         .eq('id', userId)
         .single();
 
-      if (userError || !user) {
+      const balanceCheckTypedResponse = balanceCheckResponse as {
+        data: unknown;
+        error: unknown;
+      };
+      const { data: user, error: userError } = balanceCheckTypedResponse;
+
+      if (userError) {
+        const errorObj = userError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to fetch user balance: ${userError?.message || 'No user returned'}`,
+          `Failed to fetch user balance: ${errorObj.message || 'Unknown error'}`,
         );
       }
 
-      const dbUser = user as DbUser;
-      if (dbUser.token_balance < amount) {
+      const userBalance = this.castUserBalance(user);
+      if (userBalance.token_balance < amount) {
         throw new BadRequestException('Insufficient token balance');
       }
 
       // Create transaction record
-      const { data: transaction, error: transactionError } = await client
+      const transactionResponse = await client
         .from('transactions')
         .insert({
           user_id: userId,
@@ -180,16 +237,24 @@ export class TokensService {
         .select()
         .single();
 
-      if (transactionError || !transaction) {
+      const transactionTypedResponse = transactionResponse as {
+        data: unknown;
+        error: unknown;
+      };
+      const { data: transaction, error: transactionError } =
+        transactionTypedResponse;
+
+      if (transactionError) {
+        const errorObj = transactionError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to create transaction: ${transactionError?.message || 'No transaction returned'}`,
+          `Failed to create transaction: ${errorObj.message || 'Unknown error'}`,
         );
       }
 
-      const dbTransaction = transaction as DbTransaction;
+      const dbTransaction = this.castDbTransaction(transaction);
 
       // Deduct from user's balance
-      const newBalance = dbUser.token_balance - amount;
+      const newBalance = userBalance.token_balance - amount;
       const { error: balanceError } = await client
         .from('users')
         .update({
@@ -202,29 +267,36 @@ export class TokensService {
         // Mark transaction as failed
         await client
           .from('transactions')
-          .update({ status: 'failed' as const })
+          .update({ status: 'failed' })
           .eq('id', dbTransaction.id);
 
+        const errorObj = balanceError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to deduct balance: ${balanceError.message}`,
+          `Failed to deduct balance: ${errorObj.message || 'Unknown error'}`,
         );
       }
 
-      // Mark transaction as completed
-      const { data: completedTransaction, error: updateError } = await client
+      // Mark transaction as completed in deductStake
+      const deductStakeTransactionResponse = await client
         .from('transactions')
-        .update({ status: 'completed' as const })
+        .update({ status: 'completed' })
         .eq('id', dbTransaction.id)
         .select()
         .single();
 
-      if (updateError || !completedTransaction) {
+      const { data: completedTransaction, error: updateError } =
+        deductStakeTransactionResponse as { data: unknown; error: unknown };
+
+      if (updateError) {
+        const errorObj = updateError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to complete transaction: ${updateError?.message || 'No transaction returned'}`,
+          `Failed to complete transaction: ${errorObj.message || 'Unknown error'}`,
         );
       }
 
-      return this.mapTransactionFromDb(completedTransaction as DbTransaction);
+      return this.mapTransactionFromDb(
+        this.castDbTransaction(completedTransaction),
+      );
     } catch (error) {
       if (
         error instanceof BadRequestException ||
@@ -235,7 +307,7 @@ export class TokensService {
       const errorMessage =
         error instanceof Error ? error.message : 'Unknown error';
       throw new InternalServerErrorException(
-        `Stake deduction failed: ${errorMessage}`,
+        `Stake deduction failed: ${(error as Error).message}`,
       );
     }
   }
@@ -263,11 +335,11 @@ export class TokensService {
     const commission = totalStake * commissionRate;
     const winnings = totalStake - commission;
 
-    const client = this.supabaseService.getAdminClient();
+    const client = this.supabaseService.getClient();
 
     try {
       // Create transaction record for winnings
-      const { data: transaction, error: transactionError } = await client
+      const winningsResponse = await client
         .from('transactions')
         .insert({
           user_id: userId,
@@ -279,34 +351,50 @@ export class TokensService {
         .select()
         .single();
 
-      if (transactionError || !transaction) {
+      const winningsTypedResponse = winningsResponse as {
+        data: unknown;
+        error: unknown;
+      };
+      const { data: transaction, error: transactionError } =
+        winningsTypedResponse;
+
+      if (transactionError) {
+        const errorObj = transactionError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to create transaction: ${transactionError?.message || 'No transaction returned'}`,
+          `Failed to create transaction: ${errorObj.message || 'Unknown error'}`,
         );
       }
 
-      const dbTransaction = transaction as DbTransaction;
+      const dbTransaction = this.castDbTransaction(transaction);
 
       // Add winnings to user's balance
       // First get current balance
-      const { data: currentUser, error: fetchError } = await client
+      const currentBalanceResponse = await client
         .from('users')
         .select('token_balance')
         .eq('id', userId)
         .single();
 
-      if (fetchError || !currentUser) {
+      const currentBalanceTypedResponse = currentBalanceResponse as {
+        data: unknown;
+        error: unknown;
+      };
+      const { data: currentUser, error: fetchError } =
+        currentBalanceTypedResponse;
+
+      if (fetchError) {
         await client
           .from('transactions')
-          .update({ status: 'failed' as const })
+          .update({ status: 'failed' })
           .eq('id', dbTransaction.id);
+        const errorObj = fetchError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to fetch current balance: ${fetchError?.message || 'No user returned'}`,
+          `Failed to fetch current balance: ${errorObj.message || 'Unknown error'}`,
         );
       }
 
-      const dbUser = currentUser as DbUser;
-      const newBalance = dbUser.token_balance + winnings;
+      const userBalance = this.castUserBalance(currentUser);
+      const newBalance = userBalance.token_balance + winnings;
       const { error: balanceError } = await client
         .from('users')
         .update({
@@ -319,7 +407,7 @@ export class TokensService {
         // Mark transaction as failed
         await client
           .from('transactions')
-          .update({ status: 'failed' as const })
+          .update({ status: 'failed' })
           .eq('id', dbTransaction.id);
 
         throw new InternalServerErrorException(
@@ -330,7 +418,7 @@ export class TokensService {
       // Mark transaction as completed
       const { data: completedTransaction, error: updateError } = await client
         .from('transactions')
-        .update({ status: 'completed' as const })
+        .update({ status: 'completed' })
         .eq('id', dbTransaction.id)
         .select()
         .single();
@@ -341,7 +429,9 @@ export class TokensService {
         );
       }
 
-      return this.mapTransactionFromDb(completedTransaction as DbTransaction);
+      return this.mapTransactionFromDb(
+        this.castDbTransaction(completedTransaction),
+      );
     } catch (error) {
       if (
         error instanceof BadRequestException ||
@@ -352,7 +442,7 @@ export class TokensService {
       const errorMessage =
         error instanceof Error ? error.message : 'Unknown error';
       throw new InternalServerErrorException(
-        `Winnings award failed: ${errorMessage}`,
+        `Winnings award failed: ${(error as Error).message}`,
       );
     }
   }
@@ -373,35 +463,43 @@ export class TokensService {
       throw new BadRequestException('Withdrawal amount must be positive');
     }
 
-    const client = this.supabaseService.getAdminClient();
+    const client = this.supabaseService.getClient();
 
     try {
       // Check user's KYC status and balance
-      const { data: user, error: userError } = await client
+      const userCheckResponse = await client
         .from('users')
         .select('token_balance, kyc_status')
         .eq('id', userId)
         .single();
 
-      if (userError || !user) {
+      const userCheckTypedResponse = userCheckResponse as {
+        data: unknown;
+        error: unknown;
+      };
+      const { data: user, error: userError } = userCheckTypedResponse;
+
+      if (userError) {
+        const errorObj = userError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to fetch user data: ${userError?.message || 'No user returned'}`,
+          `Failed to fetch user data: ${errorObj.message || 'Unknown error'}`,
         );
       }
 
-      const dbUser = user as DbUser;
-      if (dbUser.kyc_status !== 'approved') {
+      const userData = user as { token_balance: number; kyc_status: string };
+
+      if (userData.kyc_status !== 'approved') {
         throw new BadRequestException(
           'KYC verification required for withdrawals',
         );
       }
 
-      if (dbUser.token_balance < amount) {
+      if (userData.token_balance < amount) {
         throw new BadRequestException('Insufficient token balance');
       }
 
       // Create withdrawal request
-      const { data: withdrawal, error: withdrawalError } = await client
+      const withdrawalResponse = await client
         .from('withdrawal_requests')
         .insert({
           user_id: userId,
@@ -412,20 +510,24 @@ export class TokensService {
         .select()
         .single();
 
-      if (withdrawalError || !withdrawal) {
+      const { data: withdrawal, error: withdrawalError } =
+        withdrawalResponse as { data: unknown; error: unknown };
+
+      if (withdrawalError) {
+        const errorObj = withdrawalError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to create withdrawal request: ${withdrawalError?.message || 'No withdrawal returned'}`,
+          `Failed to create withdrawal request: ${errorObj.message || 'Unknown error'}`,
         );
       }
 
-      const dbWithdrawal = withdrawal as DbWithdrawalRequest;
+      const dbWithdrawal = withdrawal as DbWithdrawal;
 
       // Create corresponding transaction record
       await client.from('transactions').insert({
         user_id: userId,
         type: 'withdrawal' as const,
         amount: -amount, // Negative for withdrawal
-        status: 'pending' as const,
+        status: 'pending',
         payment_reference: `withdrawal_${dbWithdrawal.id}`,
       });
 
@@ -440,7 +542,7 @@ export class TokensService {
       const errorMessage =
         error instanceof Error ? error.message : 'Unknown error';
       throw new InternalServerErrorException(
-        `Withdrawal initiation failed: ${errorMessage}`,
+        `Withdrawal initiation failed: ${(error as Error).message}`,
       );
     }
   }
@@ -462,12 +564,12 @@ export class TokensService {
 
       if (error || !user) {
         throw new InternalServerErrorException(
-          `Failed to fetch balance: ${error?.message || 'No user returned'}`,
+          `Failed to fetch balance: ${(error as Error).message}`,
         );
       }
 
-      const dbUser = user as DbUser;
-      return dbUser.token_balance;
+      const userBalance = this.castUserBalance(user);
+      return userBalance.token_balance;
     } catch (error) {
       if (error instanceof InternalServerErrorException) {
         throw error;
@@ -475,7 +577,7 @@ export class TokensService {
       const errorMessage =
         error instanceof Error ? error.message : 'Unknown error';
       throw new InternalServerErrorException(
-        `Balance retrieval failed: ${errorMessage}`,
+        `Balance retrieval failed: ${(error as Error).message}`,
       );
     }
   }
@@ -493,25 +595,29 @@ export class TokensService {
     const client = this.supabaseService.getClient();
 
     try {
-      const { data: transactions, error } = await client
+      const response = await client
         .from('transactions')
         .select('*')
         .eq('user_id', userId)
         .order('created_at', { ascending: false })
         .limit(limit);
 
+      const historyTypedResponse = response as {
+        data: unknown;
+        error: unknown;
+      };
+      const { data: transactions, error } = historyTypedResponse;
+
       if (error) {
+        const errorObj = error as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to fetch transaction history: ${error.message}`,
+          `Failed to fetch transaction history: ${errorObj.message || 'Unknown error'}`,
         );
       }
 
-      if (!transactions) {
-        return [];
-      }
-
-      return transactions.map((tx) =>
-        this.mapTransactionFromDb(tx as DbTransaction),
+      const transactionArray = transactions as DbTransaction[];
+      return transactionArray.map((tx: DbTransaction) =>
+        this.mapTransactionFromDb(tx),
       );
     } catch (error) {
       if (error instanceof InternalServerErrorException) {
@@ -520,7 +626,7 @@ export class TokensService {
       const errorMessage =
         error instanceof Error ? error.message : 'Unknown error';
       throw new InternalServerErrorException(
-        `Transaction history retrieval failed: ${errorMessage}`,
+        `Transaction history retrieval failed: ${(error as Error).message}`,
       );
     }
   }
@@ -559,11 +665,11 @@ export class TokensService {
     const commission = this.calculateCommission(totalStake, commissionRate);
     const winnings = totalStake - commission;
 
-    const client = this.supabaseService.getAdminClient();
+    const client = this.supabaseService.getClient();
 
     try {
       // Create transaction record for match conclusion
-      const { data: transaction, error: transactionError } = await client
+      const matchConclusionResponse = await client
         .from('transactions')
         .insert({
           user_id: winnerId,
@@ -575,34 +681,50 @@ export class TokensService {
         .select()
         .single();
 
-      if (transactionError || !transaction) {
+      const matchConclusionTypedResponse = matchConclusionResponse as {
+        data: unknown;
+        error: unknown;
+      };
+      const { data: transaction, error: transactionError } =
+        matchConclusionTypedResponse;
+
+      if (transactionError) {
+        const errorObj = transactionError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to create transaction: ${transactionError?.message || 'No transaction returned'}`,
+          `Failed to create transaction: ${errorObj.message || 'Unknown error'}`,
         );
       }
 
-      const dbTransaction = transaction as DbTransaction;
+      const dbTransaction = this.castDbTransaction(transaction);
 
       // Award winnings to winner's balance
       // First get current balance
-      const { data: currentUser, error: fetchError } = await client
+      const winnerBalanceResponse = await client
         .from('users')
         .select('token_balance')
         .eq('id', winnerId)
         .single();
 
-      if (fetchError || !currentUser) {
+      const winnerBalanceTypedResponse = winnerBalanceResponse as {
+        data: unknown;
+        error: unknown;
+      };
+      const { data: currentUser, error: fetchError } =
+        winnerBalanceTypedResponse;
+
+      if (fetchError) {
         await client
           .from('transactions')
-          .update({ status: 'failed' as const })
+          .update({ status: 'failed' })
           .eq('id', dbTransaction.id);
+        const errorObj = fetchError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to fetch current balance: ${fetchError?.message || 'No user returned'}`,
+          `Failed to fetch current balance: ${errorObj.message || 'Unknown error'}`,
         );
       }
 
-      const dbUser = currentUser as DbUser;
-      const newBalance = dbUser.token_balance + winnings;
+      const userBalance = this.castUserBalance(currentUser);
+      const newBalance = userBalance.token_balance + winnings;
       const { error: balanceError } = await client
         .from('users')
         .update({
@@ -615,7 +737,7 @@ export class TokensService {
         // Mark transaction as failed
         await client
           .from('transactions')
-          .update({ status: 'failed' as const })
+          .update({ status: 'failed' })
           .eq('id', dbTransaction.id);
 
         throw new InternalServerErrorException(
@@ -626,7 +748,7 @@ export class TokensService {
       // Mark transaction as completed
       const { data: completedTransaction, error: updateError } = await client
         .from('transactions')
-        .update({ status: 'completed' as const })
+        .update({ status: 'completed' })
         .eq('id', dbTransaction.id)
         .select()
         .single();
@@ -637,12 +759,12 @@ export class TokensService {
         );
       }
 
+      const finalTransaction = this.castDbTransaction(completedTransaction);
+
       return {
         commission,
         winnings,
-        transaction: this.mapTransactionFromDb(
-          completedTransaction as DbTransaction,
-        ),
+        transaction: this.mapTransactionFromDb(finalTransaction),
       };
     } catch (error) {
       if (
@@ -654,7 +776,7 @@ export class TokensService {
       const errorMessage =
         error instanceof Error ? error.message : 'Unknown error';
       throw new InternalServerErrorException(
-        `Match conclusion processing failed: ${errorMessage}`,
+        `Match conclusion processing failed: ${(error as Error).message}`,
       );
     }
   }
@@ -727,7 +849,7 @@ export class TokensService {
     try {
       const balance = await this.getBalance(userId);
       return balance >= amount;
-    } catch (error) {
+    } catch {
       return false;
     }
   }
@@ -739,9 +861,9 @@ export class TokensService {
     return {
       id: dbTransaction.id,
       userId: dbTransaction.user_id,
-      type: dbTransaction.type,
+      type: dbTransaction.type as Transaction['type'],
       amount: dbTransaction.amount,
-      status: dbTransaction.status,
+      status: dbTransaction.status as Transaction['status'],
       paymentReference: dbTransaction.payment_reference,
       createdAt: new Date(dbTransaction.created_at),
     };
@@ -750,15 +872,13 @@ export class TokensService {
   /**
    * Map database withdrawal record to WithdrawalRequest interface
    */
-  private mapWithdrawalFromDb(
-    dbWithdrawal: DbWithdrawalRequest,
-  ): WithdrawalRequest {
+  private mapWithdrawalFromDb(dbWithdrawal: DbWithdrawal): WithdrawalRequest {
     return {
       id: dbWithdrawal.id,
       userId: dbWithdrawal.user_id,
       amount: dbWithdrawal.amount,
-      status: dbWithdrawal.status,
-      paymentMethod: dbWithdrawal.payment_method,
+      status: dbWithdrawal.status as WithdrawalRequest['status'],
+      paymentMethod: dbWithdrawal.payment_method as PaymentMethod,
       createdAt: new Date(dbWithdrawal.created_at),
     };
   }

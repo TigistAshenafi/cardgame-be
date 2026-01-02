@@ -1,16 +1,28 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, Logger } from '@nestjs/common';
 import { SupabaseService } from '../../database/supabase.service';
-import { DeviceFingerprint, DeviceVerification } from '../../types';
-import { DbDeviceFingerprint } from '../../types/database.types';
+import {
+  DbDeviceFingerprint,
+  DeviceFingerprint,
+  DeviceVerification,
+} from '../../types';
 import * as crypto from 'crypto';
 
 @Injectable()
 export class DeviceRecognitionService {
+  private readonly logger = new Logger(DeviceRecognitionService.name);
+
   constructor(private readonly supabaseService: SupabaseService) {}
 
-  generateFingerprint(
-    browserData: Partial<DeviceFingerprint>,
-  ): DeviceFingerprint {
+  generateFingerprint(browserData: {
+    userAgent?: string;
+    screenResolution?: string;
+    timezone?: string;
+    language?: string;
+    platform?: string;
+    webglRenderer?: string;
+    canvasFingerprint?: string;
+    audioFingerprint?: string;
+  }): DeviceFingerprint {
     return {
       userAgent: browserData.userAgent || '',
       screenResolution: browserData.screenResolution || '',
@@ -33,10 +45,15 @@ export class DeviceRecognitionService {
     const fingerprintHash = this.createFingerprintHash(fingerprint);
 
     // Check if this fingerprint is already associated with another user
-    const { data: existingFingerprints, error } = await client
+    const response = await client
       .from('device_fingerprints')
       .select('user_id, is_suspicious')
       .eq('fingerprint_hash', fingerprintHash);
+
+    const { data: existingFingerprints, error } = response as {
+      data: { user_id: string; is_suspicious: boolean }[] | null;
+      error: unknown;
+    };
 
     if (error) {
       throw new BadRequestException(
@@ -59,8 +76,9 @@ export class DeviceRecognitionService {
 
     // If userId is provided, check if fingerprint belongs to this user
     if (userId) {
-      const userFingerprint = typedFingerprints.find(
-        (fp) => fp.user_id === userId,
+      const userFingerprint = existingFingerprints.find(
+        (fp: { user_id: string; is_suspicious: boolean }) =>
+          fp.user_id === userId,
       );
       if (userFingerprint) {
         return {
@@ -71,9 +89,14 @@ export class DeviceRecognitionService {
     }
 
     // Check for suspicious activity (multiple users with same fingerprint)
-    const uniqueUsers = new Set(typedFingerprints.map((fp) => fp.user_id));
+    const uniqueUsers = new Set(
+      existingFingerprints.map((fp: { user_id: string }) => fp.user_id),
+    );
     const isSuspicious =
-      uniqueUsers.size > 1 || typedFingerprints.some((fp) => fp.is_suspicious);
+      uniqueUsers.size > 1 ||
+      existingFingerprints.some(
+        (fp: { is_suspicious: boolean }) => fp.is_suspicious,
+      );
 
     // If fingerprint is associated with different user(s), it's invalid for new registration
     if (!userId && typedFingerprints.length > 0) {
@@ -111,7 +134,7 @@ export class DeviceRecognitionService {
     }
 
     // Log the suspicious activity (in a real app, you might want a separate audit log table)
-    console.warn(
+    this.logger.warn(
       `Suspicious device activity flagged: ${reason || 'Unknown reason'}`,
       {
         fingerprintHash,
@@ -136,13 +159,10 @@ export class DeviceRecognitionService {
       );
     }
 
-    if (!fingerprints) {
-      return [];
-    }
-
-    return fingerprints.map(
-      (fp: Pick<DbDeviceFingerprint, 'fingerprint_data'>) =>
-        fp.fingerprint_data,
+    return (
+      (fingerprints as { fingerprint_data: DeviceFingerprint }[] | null)?.map(
+        (fp) => fp.fingerprint_data,
+      ) || []
     );
   }
 
