@@ -72,11 +72,10 @@ export class AuthController {
         data: challenge,
         message: 'Cloudflare challenge initialized',
       };
-    } catch (error) {
-      const errorObj = error as { message?: string };
+    } catch (err) {
       return {
         success: false,
-        error: errorObj.message || 'Unknown error',
+        error: this.getErrorMessage(err),
       };
     }
   }
@@ -105,11 +104,10 @@ export class AuthController {
         data: result,
         message: 'Device verification completed',
       };
-    } catch (error) {
-      const errorObj = error as { message?: string };
+    } catch (err) {
       return {
         success: false,
-        error: errorObj.message || 'Unknown error',
+        error: this.getErrorMessage(err),
       };
     }
   }
@@ -122,5 +120,12 @@ export class AuthController {
       data: user,
       message: 'Profile retrieved successfully',
     };
+  }
+
+  private getErrorMessage(error: unknown): string {
+    if (error instanceof Error) {
+      return error.message;
+    }
+    return 'Unknown error occurred';
   }
 }

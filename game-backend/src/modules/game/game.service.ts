@@ -1,8 +1,94 @@
 import { Injectable } from '@nestjs/common';
-import { GameState, Player, GameRound, GAME_CONSTANTS } from '../../types';
+import {
+  GameState,
+  Player,
+  GameRound,
+  GAME_CONSTANTS,
+  Match,
+} from '../../types';
 
 @Injectable()
 export class GameService {
+  // In-memory storage for matches (in production, this would be in a database)
+  private matches = new Map<string, Match>();
+
+  /**
+   * Gets a match by ID
+   */
+  getMatch(matchId: string): Promise<Match | null> {
+    return Promise.resolve(this.matches.get(matchId) || null);
+  }
+
+  /**
+   * Updates player connection status in a match
+   */
+  updatePlayerConnection(
+    matchId: string,
+    userId: string,
+    connected: boolean,
+  ): Promise<void> {
+    const match = this.matches.get(matchId);
+    if (!match) return Promise.resolve();
+
+    const player = match.gameState.players.find((p) => p.id === userId);
+    if (player) {
+      player.connected = connected;
+    }
+    return Promise.resolve();
+  }
+
+  /**
+   * Stores a match
+   */
+  storeMatch(match: Match): Promise<void> {
+    this.matches.set(match.id, match);
+    return Promise.resolve();
+  }
+
+  /**
+   * Joins a match (for testing compatibility)
+   */
+  joinMatch(matchId: string, userId: string): Promise<Match | null> {
+    const match = this.matches.get(matchId);
+    if (!match) return Promise.resolve(null);
+
+    // Update player connection status
+    const player = match.gameState.players.find((p) => p.id === userId);
+    if (player) {
+      player.connected = true;
+    }
+
+    return Promise.resolve(match);
+  }
+
+  /**
+   * Handles card selection and returns result (async version for gateway)
+   */
+  selectCardForMatch(
+    matchId: string,
+    userId: string,
+    cardId: number,
+  ): Promise<{ bothPlayersSelected: boolean }> {
+    const match = this.matches.get(matchId);
+    if (!match) {
+      return Promise.resolve({ bothPlayersSelected: false });
+    }
+
+    const result = this.selectCard(match.gameState, userId, cardId);
+    if (result.success) {
+      // Update the stored match
+      this.matches.set(matchId, { ...match, gameState: result.gameState });
+
+      // Check if both players have selected cards
+      const bothPlayersSelected = result.gameState.players.every(
+        (p) => p.selectedCard !== undefined,
+      );
+
+      return Promise.resolve({ bothPlayersSelected });
+    }
+
+    return Promise.resolve({ bothPlayersSelected: false });
+  }
   /**
    * Creates a new game with initial state and deals cards to both players
    * Requirements: 5.1 - Deal 5 numbered cards (1-5) to each player

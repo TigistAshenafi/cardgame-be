@@ -34,6 +34,6 @@ import { JwtStrategy } from './strategies/jwt.strategy';
     SupabaseService,
     JwtStrategy,
   ],
-  exports: [AuthService, UserService, DeviceRecognitionService],
+  exports: [AuthService, UserService, DeviceRecognitionService, JwtModule],
 })
 export class AuthModule {}

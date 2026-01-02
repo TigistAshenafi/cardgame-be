@@ -5,5 +5,4 @@ import { GameGateway } from './game.gateway';
   providers: [GameGateway],
   exports: [GameGateway],
 })
-// eslint-disable-next-line prettier/prettier
 export class SocketModule {}

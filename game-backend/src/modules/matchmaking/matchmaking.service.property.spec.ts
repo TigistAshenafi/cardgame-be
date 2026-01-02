@@ -66,7 +66,6 @@ describe('MatchmakingService Property Tests', () => {
     }).compile();
 
     service = module.get<MatchmakingService>(MatchmakingService);
-    supabaseService = module.get<SupabaseService>(SupabaseService);
     tokensService = module.get<TokensService>(TokensService);
   });
 

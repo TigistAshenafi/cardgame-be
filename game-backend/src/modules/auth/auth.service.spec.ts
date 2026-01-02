@@ -155,7 +155,7 @@ describe('AuthService', () => {
         expect(result.user?.phoneNumber).toBe(validCredentials.phoneNumber);
         expect(result.user?.tokenBalance).toBe(0);
         expect(result.user?.kycStatus).toBe('pending');
-        expect(result.token).toBe('mock-jwt-token');
+        expect(result.token).toBe('mock-jwt-token'); // Registration returns a token after sign-in
         expect(result.error).toBeUndefined();
 
         // Verify all services were called correctly
