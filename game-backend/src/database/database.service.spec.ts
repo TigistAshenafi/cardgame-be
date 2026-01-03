@@ -104,10 +104,8 @@ describe('DatabaseService', () => {
       };
 
       const mockRedisService = redisService as jest.Mocked<RedisService>;
-      expect(mockRedisService.setGameState).toHaveBeenCalledWith(
-        'test-match',
-        gameState,
-      );
+      const setGameStateSpy = mockRedisService.setGameState;
+      expect(setGameStateSpy).toHaveBeenCalledWith('test-match', gameState);
       expect(result).toEqual({ matchId: 'test-match' });
     });
   });
@@ -122,10 +120,8 @@ describe('DatabaseService', () => {
       };
 
       const mockRedisService = redisService as jest.Mocked<RedisService>;
-      expect(mockRedisService.setSession).toHaveBeenCalledWith(
-        'session-id',
-        sessionData,
-      );
+      const setSessionSpy = mockRedisService.setSession;
+      expect(setSessionSpy).toHaveBeenCalledWith('session-id', sessionData);
       expect(result).toEqual({ userId: 'test-user' });
     });
   });
@@ -140,7 +136,8 @@ describe('DatabaseService', () => {
       };
 
       const mockRedisService = redisService as jest.Mocked<RedisService>;
-      expect(mockRedisService.addToMatchmakingQueue).toHaveBeenCalledWith(
+      const addToMatchmakingQueueSpy = mockRedisService.addToMatchmakingQueue;
+      expect(addToMatchmakingQueueSpy).toHaveBeenCalledWith(
         10,
         'player-id',
         playerData,

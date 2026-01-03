@@ -5,8 +5,8 @@ import { SupabaseResponse } from '../types/database.types';
 
 @Injectable()
 export class SupabaseService implements OnModuleInit {
-  private supabase: SupabaseClient;
-  private supabaseAdmin: SupabaseClient;
+  private supabase: SupabaseClient<any, 'public', any>;
+  private supabaseAdmin: SupabaseClient<any, 'public', any>;
 
   constructor(private configService: ConfigService) {}
 
@@ -28,11 +28,11 @@ export class SupabaseService implements OnModuleInit {
     this.supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
   }
 
-  getClient(): SupabaseClient<any> {
+  getClient(): SupabaseClient<any, 'public', any> {
     return this.supabase;
   }
 
-  getAdminClient(): SupabaseClient {
+  getAdminClient(): SupabaseClient<any, 'public', any> {
     return this.supabaseAdmin;
   }
 
