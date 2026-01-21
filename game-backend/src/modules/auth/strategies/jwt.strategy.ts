@@ -19,15 +19,23 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  async validate(payload: { sub?: string }): Promise<User> {
-    // Supabase JWT payload structure is different
+  async validate(payload: { 
+    sub?: string; 
+    aud?: string; 
+    role?: string;
+    user_metadata?: any;
+    phone?: string;
+  }): Promise<User> {
+    // Supabase JWT payload structure
     const userId = payload.sub;
 
     if (!userId) {
       throw new UnauthorizedException('Invalid token payload');
     }
 
-    const user = await this.userService.findUserById(userId);
+    // For Supabase tokens, we can extract user info directly from the payload
+    // but we should still verify the user exists
+    const user = await this.userService.verifyToken(userId);
 
     if (!user) {
       throw new UnauthorizedException('Invalid token or user not found');

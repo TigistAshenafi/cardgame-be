@@ -13,62 +13,79 @@ export class AuthService {
     private readonly userService: UserService,
     private readonly deviceRecognitionService: DeviceRecognitionService,
     private readonly cloudflareService: CloudflareService,
-  ) {}
+  ) { }
 
   async register(
     registerDto: RegisterDto,
     remoteIp?: string,
   ): Promise<AuthResult> {
     try {
-      // Step 1: Verify Cloudflare Turnstile token
-      const isCloudflareValid =
-        await this.cloudflareService.verifyTurnstileToken(
-          registerDto.cloudflareToken,
-          remoteIp,
-        );
+      // Step 1: Verify Cloudflare Turnstile token (if provided)
+      if (registerDto.cloudflareToken) {
+        const isCloudflareValid =
+          await this.cloudflareService.verifyTurnstileToken(
+            registerDto.cloudflareToken,
+            remoteIp,
+          );
 
-      if (!isCloudflareValid) {
-        return {
-          success: false,
-          error: 'Bot verification failed. Please try again.',
-        };
+        if (!isCloudflareValid) {
+          return {
+            success: false,
+            error: 'Bot verification failed. Please try again.',
+          };
+        }
       }
 
-      // Step 2: Validate device fingerprint
-      const deviceValidation =
-        await this.deviceRecognitionService.validateDevice(
-          registerDto.deviceFingerprint,
-        );
-
-      if (!deviceValidation.isValid) {
-        // Flag suspicious activity if device is already associated with another account
-        if (deviceValidation.isSuspicious) {
-          await this.deviceRecognitionService.flagSuspiciousActivity(
+      // Step 2: Validate device fingerprint (if provided)
+      if (registerDto.deviceFingerprint) {
+        const deviceValidation =
+          await this.deviceRecognitionService.validateDevice(
             registerDto.deviceFingerprint,
-            'Attempted registration with existing device fingerprint',
           );
+
+        if (!deviceValidation.isValid) {
+          // Flag suspicious activity if device is already associated with another account
+          if (deviceValidation.isSuspicious) {
+            await this.deviceRecognitionService.flagSuspiciousActivity(
+              registerDto.deviceFingerprint,
+              'Attempted registration with existing device fingerprint',
+            );
+          }
+
+          return {
+            success: false,
+            error:
+              deviceValidation.reason ||
+              'Device validation failed. Multiple accounts from the same device are not allowed.',
+          };
         }
 
-        return {
-          success: false,
-          error:
-            deviceValidation.reason ||
-            'Device validation failed. Multiple accounts from the same device are not allowed.',
-        };
-      }
+        // Step 3: Analyze device risk
+        const riskAnalysis =
+          await this.deviceRecognitionService.analyzeDeviceRisk(
+            registerDto.deviceFingerprint,
+          );
 
-      // Step 3: Analyze device risk
-      const riskAnalysis =
-        await this.deviceRecognitionService.analyzeDeviceRisk(
-          registerDto.deviceFingerprint,
-        );
+        // If risk score is too high, reject registration
+        if (riskAnalysis.riskScore > 80) {
+          await this.deviceRecognitionService.flagSuspiciousActivity(
+            registerDto.deviceFingerprint,
+            `High risk score: ${riskAnalysis.riskScore}. Factors: ${riskAnalysis.riskFactors.join(', ')}`,
+          );
 
-      // If risk score is too high, flag as suspicious but allow registration with monitoring
-      if (riskAnalysis.riskScore > 70) {
-        await this.deviceRecognitionService.flagSuspiciousActivity(
-          registerDto.deviceFingerprint,
-          `High risk score: ${riskAnalysis.riskScore}. Factors: ${riskAnalysis.riskFactors.join(', ')}`,
-        );
+          return {
+            success: false,
+            error: 'Registration blocked due to security concerns. Please contact support if you believe this is an error.',
+          };
+        }
+
+        // If risk score is moderately high, flag but allow registration
+        if (riskAnalysis.riskScore > 60) {
+          await this.deviceRecognitionService.flagSuspiciousActivity(
+            registerDto.deviceFingerprint,
+            `Moderate risk score: ${riskAnalysis.riskScore}. Factors: ${riskAnalysis.riskFactors.join(', ')}`,
+          );
+        }
       }
 
       // Step 4: Create user account
@@ -116,18 +133,20 @@ export class AuthService {
 
   async login(loginDto: LoginDto, remoteIp?: string): Promise<AuthResult> {
     try {
-      // Step 1: Verify Cloudflare Turnstile token
-      const isCloudflareValid =
-        await this.cloudflareService.verifyTurnstileToken(
-          loginDto.cloudflareToken,
-          remoteIp,
-        );
+      // Step 1: Verify Cloudflare Turnstile token (if provided)
+      if (loginDto.cloudflareToken) {
+        const isCloudflareValid =
+          await this.cloudflareService.verifyTurnstileToken(
+            loginDto.cloudflareToken,
+            remoteIp,
+          );
 
-      if (!isCloudflareValid) {
-        return {
-          success: false,
-          error: 'Bot verification failed. Please try again.',
-        };
+        if (!isCloudflareValid) {
+          return {
+            success: false,
+            error: 'Bot verification failed. Please try again.',
+          };
+        }
       }
 
       // Step 2: Find user by phone number
@@ -148,24 +167,26 @@ export class AuthService {
         loginDto.deviceFingerprint,
       );
 
-      // Step 4: Validate device fingerprint
-      const deviceValidation =
-        await this.deviceRecognitionService.validateDevice(
-          loginDto.deviceFingerprint,
-          signInResult.user.id,
-        );
+      // Step 4: Validate device fingerprint (if provided)
+      if (loginDto.deviceFingerprint) {
+        const deviceValidation =
+          await this.deviceRecognitionService.validateDevice(
+            loginDto.deviceFingerprint,
+            signInResult.user.id,
+          );
 
-      // If device is not recognized, flag for review but allow login
-      if (!deviceValidation.isValid) {
-        await this.deviceRecognitionService.flagSuspiciousActivity(
-          loginDto.deviceFingerprint,
-          `Login from unrecognized device for user ${signInResult.user.id}`,
-        );
+        // If device is not recognized, flag for review but allow login
+        if (!deviceValidation.isValid) {
+          await this.deviceRecognitionService.flagSuspiciousActivity(
+            loginDto.deviceFingerprint,
+            `Login from unrecognized device for user ${signInResult.user.id}`,
+          );
 
-        // In a production system, you might want to require additional verification here
-        this.logger.warn(
-          `Unrecognized device login for user ${signInResult.user.id}`,
-        );
+          // In a production system, you might want to require additional verification here
+          this.logger.warn(
+            `Unrecognized device login for user ${signInResult.user.id}`,
+          );
+        }
       }
 
       // Step 5: Return success with user and session token
@@ -182,6 +203,16 @@ export class AuthService {
         success: false,
         error: 'Login failed. Please try again.',
       };
+    }
+  }
+
+  async logout(userId: string): Promise<void> {
+    try {
+      await this.userService.signOutUser(userId);
+      this.logger.log(`User ${userId} logged out successfully`);
+    } catch (error) {
+      this.logger.error('Logout error:', error);
+      throw error;
     }
   }
 

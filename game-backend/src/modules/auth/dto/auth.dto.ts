@@ -29,8 +29,7 @@ export class RegisterDto {
   deviceFingerprint: DeviceFingerprint;
 
   @IsString()
-  @IsNotEmpty()
-  cloudflareToken: string;
+  cloudflareToken?: string;
 }
 
 export class LoginDto {
@@ -47,8 +46,7 @@ export class LoginDto {
   deviceFingerprint: DeviceFingerprint;
 
   @IsString()
-  @IsNotEmpty()
-  cloudflareToken: string;
+  cloudflareToken?: string;
 }
 
 export class CloudflareVerificationDto {

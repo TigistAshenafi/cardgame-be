@@ -7,10 +7,8 @@ async function bootstrap() {
 
   // Configure CORS for production - Allow all origins for now
   app.enableCors({
-    origin: true, // Allow all origins temporarily
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    origin: 'http://localhost:3000', // frontend URL
+    credentials: true, // if sending cookies
   });
 
   const port = process.env.PORT || 3001;

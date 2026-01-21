@@ -37,7 +37,7 @@ export class UserService {
     username: string,
     phoneNumber: string,
     password: string,
-    deviceFingerprint: DeviceFingerprint,
+    deviceFingerprint?: DeviceFingerprint,
   ): Promise<{ user: User }> {
     const client = this.supabaseService.getAdminClient();
 
@@ -84,8 +84,10 @@ export class UserService {
       );
     }
 
-    // Store device fingerprint
-    await this.storeDeviceFingerprint(userId, deviceFingerprint);
+    // Store device fingerprint if provided
+    if (deviceFingerprint) {
+      await this.storeDeviceFingerprint(userId, deviceFingerprint);
+    }
 
     // Map the database user to our User type
     const user: User = {
@@ -129,7 +131,7 @@ export class UserService {
   async signInUser(
     phoneNumber: string,
     password: string,
-    deviceFingerprint: DeviceFingerprint,
+    deviceFingerprint?: DeviceFingerprint,
   ): Promise<{ user: User; session: any }> {
     const client = this.supabaseService.getAdminClient();
 
@@ -170,8 +172,10 @@ export class UserService {
       jwtSecret
     );
 
-    // Store/update device fingerprint
-    await this.storeDeviceFingerprint(userData.id, deviceFingerprint);
+    // Store/update device fingerprint if provided
+    if (deviceFingerprint) {
+      await this.storeDeviceFingerprint(userData.id, deviceFingerprint);
+    }
 
     // Map the database user to our User type
     const user: User = {
@@ -189,6 +193,17 @@ export class UserService {
       user,
       session: { access_token: token },
     };
+  }
+
+  async signOutUser(userId: string): Promise<void> {
+    const adminClient = this.supabaseService.getAdminClient();
+
+    // Sign out all sessions for the user
+    const { error } = await adminClient.auth.admin.signOut(userId, 'global');
+
+    if (error) {
+      throw new BadRequestException(`Failed to sign out user: ${error.message}`);
+    }
   }
 
   async findUserByPhoneNumber(phoneNumber: string): Promise<User | null> {

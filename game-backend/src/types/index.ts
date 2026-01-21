@@ -117,12 +117,14 @@ export interface UserCredentials {
   phoneNumber: string;
   password: string;
   deviceFingerprint: DeviceFingerprint;
+  cloudflareToken?: string;
 }
 
 export interface LoginCredentials {
   phoneNumber: string;
   password: string;
   deviceFingerprint: DeviceFingerprint;
+  cloudflareToken?: string;
 }
 
 export interface AuthResult {

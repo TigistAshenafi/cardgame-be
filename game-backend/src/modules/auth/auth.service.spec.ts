@@ -274,7 +274,7 @@ describe('AuthService', () => {
       });
 
       mockDeviceRecognitionService.analyzeDeviceRisk.mockResolvedValue({
-        riskScore: 80,
+        riskScore: 85,
         riskFactors: ['Suspicious user agent', 'Missing canvas fingerprint'],
       });
 
@@ -307,7 +307,7 @@ describe('AuthService', () => {
         mockDeviceRecognitionService.flagSuspiciousActivity,
       ).toHaveBeenCalledWith(
         validCredentials.deviceFingerprint,
-        expect.stringContaining('High risk score: 80'),
+        expect.stringContaining('High risk score: 85'),
       );
     });
   });
