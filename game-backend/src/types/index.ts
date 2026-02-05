@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-empty-object-type */
 // Core shared types for the multiplayer card game platform
 
 export interface User {
