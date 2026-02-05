@@ -86,19 +86,17 @@ export class AuthService {
         };
       }
 
-      // Step 5: Sign in the user to get a proper Supabase session
-      const signInResult = await this.userService.signInUser(
-        registerDto.phoneNumber,
-        registerDto.password,
+      // Step 5: Generate a session token for the newly created user
+      // Instead of signing in again, we'll create a session directly
+      const sessionResult = await this.userService.createSessionForUser(
+        createUserResult.user.id,
         registerDto.deviceFingerprint,
       );
 
-      const sessionToken = (signInResult.session as { access_token: string })
-        .access_token;
       return {
         success: true,
-        user: signInResult.user,
-        token: sessionToken,
+        user: createUserResult.user,
+        token: sessionResult.token,
       };
     } catch (error) {
       if (error instanceof ConflictException) {
