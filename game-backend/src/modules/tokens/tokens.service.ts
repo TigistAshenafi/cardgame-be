@@ -65,7 +65,7 @@ export class TokensService {
     // Suppress unused parameter warning as this is for future payment processor integration
     void paymentMethod;
 
-    const client = this.supabaseService.getClient();
+    const client = this.supabaseService.getAdminClient();
 
     try {
       // Start transaction by creating transaction record
@@ -194,7 +194,7 @@ export class TokensService {
       throw new BadRequestException('Stake amount must be positive');
     }
 
-    const client = this.supabaseService.getClient();
+    const client = this.supabaseService.getAdminClient();
 
     try {
       // Check current balance first
@@ -331,7 +331,7 @@ export class TokensService {
     const commission = totalStake * commissionRate;
     const winnings = totalStake - commission;
 
-    const client = this.supabaseService.getClient();
+    const client = this.supabaseService.getAdminClient();
 
     try {
       // Create transaction record for winnings
@@ -457,7 +457,7 @@ export class TokensService {
       throw new BadRequestException('Withdrawal amount must be positive');
     }
 
-    const client = this.supabaseService.getClient();
+    const client = this.supabaseService.getAdminClient();
 
     try {
       // Check user's KYC status and balance
@@ -545,14 +545,18 @@ export class TokensService {
    * @returns Current token balance
    */
   async getBalance(userId: string): Promise<number> {
-    const client = this.supabaseService.getClient();
+    // Use admin client to bypass RLS
+    const client = this.supabaseService.getAdminClient();
 
     try {
+      console.log(`[TokensService] Fetching balance for user ID: ${userId}`);
       const { data: user, error } = await client
         .from('users')
         .select('token_balance')
         .eq('id', userId)
         .single();
+
+      console.log(`[TokensService] Query result - data:`, user, 'error:', error);
 
       if (error || !user) {
         throw new InternalServerErrorException(
@@ -561,6 +565,7 @@ export class TokensService {
       }
 
       const userBalance = this.castUserBalance(user);
+      console.log(`[TokensService] User balance: ${userBalance.token_balance}`);
       return userBalance.token_balance;
     } catch (error) {
       if (error instanceof InternalServerErrorException) {
@@ -582,7 +587,7 @@ export class TokensService {
     userId: string,
     limit: number = 50,
   ): Promise<Transaction[]> {
-    const client = this.supabaseService.getClient();
+    const client = this.supabaseService.getAdminClient();
 
     try {
       const response = await client
@@ -653,7 +658,7 @@ export class TokensService {
     const commission = this.calculateCommission(totalStake, commissionRate);
     const winnings = totalStake - commission;
 
-    const client = this.supabaseService.getClient();
+    const client = this.supabaseService.getAdminClient();
 
     try {
       // Create transaction record for match conclusion

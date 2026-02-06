@@ -46,6 +46,7 @@ export interface GameState {
   gamePhase: GamePhase;
   rounds: GameRound[];
   disconnectionTimer?: DisconnectionTimer;
+  roundStartTime?: Date; // Timestamp when current round started (for synchronized timer)
 }
 
 export interface Player {

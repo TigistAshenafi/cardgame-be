@@ -122,6 +122,26 @@ export class AuthController {
     };
   }
 
+  @UseGuards(JwtAuthGuard)
+  @Get('profile/fresh')
+  async getFreshProfile(@GetUser() user: User): Promise<ApiResponse<User>> {
+    // Fetch fresh user data from database instead of using cached JWT data
+    const freshUser = await this.authService.getUserById(user.id);
+    
+    if (!freshUser) {
+      return {
+        success: false,
+        error: 'User not found',
+      };
+    }
+
+    return {
+      success: true,
+      data: freshUser,
+      message: 'Fresh profile retrieved successfully',
+    };
+  }
+
   private getErrorMessage(error: unknown): string {
     if (error instanceof Error) {
       return error.message;

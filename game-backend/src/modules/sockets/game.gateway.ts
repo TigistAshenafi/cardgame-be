@@ -21,6 +21,7 @@ import {
   GAME_CONSTANTS,
 } from '../../types';
 import { GameService } from '../game/game.service';
+import { TokensService } from '../tokens/tokens.service';
 
 @Injectable()
 @WebSocketGateway({
@@ -41,7 +42,10 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   private readonly logger = new Logger(GameGateway.name);
 
-  constructor(private readonly gameService: GameService) {}
+  constructor(
+    private readonly gameService: GameService,
+    private readonly tokensService: TokensService,
+  ) {}
 
   // Player-to-socket mapping for connection management
   private playerSockets = new Map<string, Socket>();
@@ -107,20 +111,19 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
       // Remove from player-socket mapping
       this.playerSockets.delete(userId);
 
-      // If player was in an active match, start disconnection timer
+      // If player was in an active match, DON'T start disconnection timer during gameplay
+      // The disconnection timer is only for connection issues, not for normal gameplay
       if (matchId) {
-        // Start the 3-minute timer
-        this.startDisconnectionTimer(userId, matchId);
-
-        // Notify other players about disconnection
+        this.logger.log(`Player ${username} disconnected from match ${matchId} - NOT starting timer (gameplay in progress)`);
+        
+        // Just notify other players about disconnection without starting timer
         this.broadcastToMatch(matchId, 'gameEvent', {
           type: 'PLAYER_DISCONNECTED',
           matchId,
           playerId: userId,
           data: {
             username,
-            timerStarted: true,
-            timeoutMs: GAME_CONSTANTS.RECONNECTION_TIMEOUT_MS,
+            timerStarted: false,
           },
           timestamp: new Date(),
         });
@@ -170,6 +173,9 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
     this.matchPlayers.get(matchId)!.add(userId);
 
+    // Send match data to the joining player
+    client.emit('matchUpdate', match);
+
     // Notify other players in the match
     this.broadcastToMatch(matchId, 'gameEvent', {
       type: 'PLAYER_JOINED',
@@ -178,6 +184,9 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
       data: { username },
       timestamp: new Date(),
     });
+
+    // Also broadcast the updated match state to all players in the room
+    this.broadcastToMatch(matchId, 'matchUpdate', match);
 
     this.logger.log(`Player ${username} successfully joined match ${matchId}`);
   }
@@ -246,11 +255,12 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
     const { matchId, cardId } = data;
     this.logger.log(
-      `Player ${username} selected card ${cardId} in match ${matchId}`,
+      `[handleSelectCard] Player ${username} selected card ${cardId} in match ${matchId}`,
     );
 
     // Call GameService to handle card selection
-    await this.gameService.selectCardForMatch(matchId, userId, cardId);
+    const result = await this.gameService.selectCardForMatch(matchId, userId, cardId);
+    this.logger.log(`[handleSelectCard] Selection result - bothPlayersSelected: ${result.bothPlayersSelected}`);
 
     // Broadcast card selection event (without revealing the card)
     this.broadcastToMatch(matchId, 'gameEvent', {
@@ -263,6 +273,205 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
     // Also broadcast the cardSelected event for compatibility
     this.broadcastToMatch(matchId, 'cardSelected', userId);
+
+    // If both players have selected, reveal cards and process round
+    if (result.bothPlayersSelected) {
+      this.logger.log(`[handleSelectCard] Both players selected cards in match ${matchId}, starting processRound...`);
+      
+      // Immediately get and broadcast the updated match state
+      const updatedMatch = await this.gameService.getMatch(matchId);
+      if (updatedMatch) {
+        this.logger.log(`[handleSelectCard] Broadcasting immediate match update - phase: ${updatedMatch.gameState.gamePhase}, round: ${updatedMatch.gameState.currentRound}`);
+        this.broadcastGameStateUpdate(matchId, updatedMatch);
+      }
+      
+      try {
+        // Process round - this will handle reveals, delays, and advancement
+        await this.processRound(matchId);
+        this.logger.log(`[handleSelectCard] processRound completed for match ${matchId}`);
+      } catch (error) {
+        this.logger.error(`[handleSelectCard] Error in processRound for match ${matchId}:`, error);
+        this.broadcastToMatch(matchId, 'error', 'Failed to process round');
+      }
+    } else {
+      // SINGLE PLAYER TEST MODE: If only one player selected, wait 3 seconds then auto-select for other player
+      this.logger.log(`[handleSelectCard] Only one player selected. Waiting 3 seconds for second player...`);
+      
+      setTimeout(async () => {
+        const match = await this.gameService.getMatch(matchId);
+        if (!match) return;
+        
+        // Check if still only one player selected
+        const playersWithSelection = match.gameState.players.filter(p => p.selectedCard !== undefined);
+        if (playersWithSelection.length === 1) {
+          this.logger.log(`[handleSelectCard] Auto-selecting for second player (test mode)`);
+          
+          // Find player without selection
+          const playerWithoutSelection = match.gameState.players.find(p => p.selectedCard === undefined);
+          if (playerWithoutSelection && playerWithoutSelection.cards.length > 0) {
+            // Auto-select random card
+            const randomCard = playerWithoutSelection.cards[Math.floor(Math.random() * playerWithoutSelection.cards.length)];
+            this.logger.log(`[handleSelectCard] Auto-selected card ${randomCard} for player ${playerWithoutSelection.username}`);
+            
+            // Process the selection
+            const autoResult = await this.gameService.selectCardForMatch(matchId, playerWithoutSelection.id, randomCard);
+            
+            if (autoResult.bothPlayersSelected) {
+              this.logger.log(`[handleSelectCard] Both players now selected (one auto), processing round...`);
+              
+              // Broadcast the auto-selection
+              this.broadcastToMatch(matchId, 'cardSelected', playerWithoutSelection.id);
+              
+              // Get updated match and broadcast
+              const updatedMatch = await this.gameService.getMatch(matchId);
+              if (updatedMatch) {
+                this.broadcastGameStateUpdate(matchId, updatedMatch);
+              }
+              
+              // Process the round
+              await this.processRound(matchId);
+            }
+          }
+        }
+      }, 3000);
+    }
+  }
+
+  /**
+   * Process round after both players have selected cards
+   */
+  private async processRound(matchId: string): Promise<void> {
+    let match = await this.gameService.getMatch(matchId);
+    if (!match) {
+      this.logger.error(`Cannot process round - match ${matchId} not found`);
+      return;
+    }
+
+    this.logger.log(`[processRound] Match ${matchId} - Round ${match.gameState.currentRound} - Processing...`);
+    this.logger.log(`[processRound] Match ${matchId} - Current phase: ${match.gameState.gamePhase}`);
+
+    const currentRound = match.gameState.rounds[match.gameState.currentRound - 1];
+    
+    // Change phase to revealing_cards and broadcast
+    match.gameState.gamePhase = 'revealing_cards';
+    await this.gameService.storeMatch(match);
+    this.broadcastGameStateUpdate(matchId, match);
+    
+    // Broadcast cards revealed
+    this.logger.log(`[processRound] Match ${matchId} - Revealing cards: P1=${currentRound.player1Card}, P2=${currentRound.player2Card}`);
+    this.broadcastCardsRevealed(matchId, currentRound);
+
+    // Wait 3 seconds to show the revealed cards
+    await new Promise(resolve => setTimeout(resolve, 3000));
+
+    // Refresh match state in case it was updated
+    match = await this.gameService.getMatch(matchId);
+    if (!match) {
+      this.logger.error(`Match ${matchId} disappeared during processing`);
+      return;
+    }
+
+    // Change phase to round_complete and broadcast
+    match.gameState.gamePhase = 'round_complete';
+    await this.gameService.storeMatch(match);
+    this.broadcastGameStateUpdate(matchId, match);
+
+    // Broadcast round complete
+    const gameStats = this.gameService.getGameStats(match.gameState);
+    this.logger.log(`[processRound] Match ${matchId} - Round complete. Scores: P1=${gameStats.player1Score}, P2=${gameStats.player2Score}`);
+    this.broadcastRoundComplete(matchId, match.gameState.rounds[match.gameState.currentRound - 1], gameStats);
+
+    // Check if game is complete
+    if (this.gameService.isGameComplete(match.gameState)) {
+      this.logger.log(`[processRound] Game is complete, processing match completion...`);
+      await this.completeMatch(matchId, match);
+    } else {
+      // Wait 3 seconds before starting next round
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      
+      // Advance to next round
+      this.logger.log(`[processRound] Match ${matchId} - Advancing from round ${match.gameState.currentRound}...`);
+      const advanceResult = this.gameService.advanceToNextRound(match.gameState);
+      
+      if (advanceResult.success) {
+        match.gameState = advanceResult.gameState;
+        
+        this.logger.log(`[processRound] Match ${matchId} - Advanced to round ${match.gameState.currentRound}, phase: ${match.gameState.gamePhase}`);
+        
+        // Check if advancing set the phase to match_complete (happens when at MAX_ROUNDS)
+        if (match.gameState.gamePhase === 'match_complete') {
+          this.logger.log(`[processRound] Phase changed to match_complete after advancing, processing completion...`);
+          await this.completeMatch(matchId, match);
+        } else {
+          this.logger.log(`[processRound] Match ${matchId} - Player 1 cards: ${match.gameState.players[0].cards.join(',')}, selected: ${match.gameState.players[0].selectedCard}`);
+          this.logger.log(`[processRound] Match ${matchId} - Player 2 cards: ${match.gameState.players[1].cards.join(',')}, selected: ${match.gameState.players[1].selectedCard}`);
+          
+          // Store updated match
+          await this.gameService.storeMatch(match);
+          
+          // Broadcast updated match state for next round
+          this.broadcastGameStateUpdate(matchId, match);
+          
+          this.logger.log(`[processRound] Match ${matchId} - Broadcasted new round state to all players`);
+        }
+      } else {
+        this.logger.error(`[processRound] Match ${matchId} - Failed to advance to next round`);
+      }
+    }
+  }
+
+  /**
+   * Complete a match and process payout
+   */
+  private async completeMatch(matchId: string, match: Match): Promise<void> {
+    // Wait 2 seconds before showing final results
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    
+    const result = this.gameService.determineGameWinner(match.gameState);
+    match.winnerId = result.winnerId;
+    match.status = 'completed';
+    match.gameState.gamePhase = 'match_complete';
+    
+    this.logger.log(`[completeMatch] ========== MATCH COMPLETE ==========`);
+    this.logger.log(`[completeMatch] Match ID: ${matchId}`);
+    this.logger.log(`[completeMatch] Winner ID: ${result.winnerId}`);
+    this.logger.log(`[completeMatch] Stake per player: ${match.stakeAmount}`);
+    
+    // Update match in storage
+    await this.gameService.storeMatch(match);
+    
+    // Process winner payout
+    if (match.winnerId) {
+      try {
+        const totalStake = match.stakeAmount * 2; // Both players' stakes
+        this.logger.log(`[completeMatch] ========== PROCESSING PAYOUT ==========`);
+        this.logger.log(`[completeMatch] Total stake: ${totalStake} tokens`);
+        this.logger.log(`[completeMatch] Calling tokensService.processMatchConclusion...`);
+        
+        const payoutResult = await this.tokensService.processMatchConclusion(
+          match.winnerId,
+          totalStake,
+          match.id,
+        );
+        
+        this.logger.log(`[completeMatch] ========== PAYOUT SUCCESSFUL ==========`);
+        this.logger.log(`[completeMatch] Commission: ${payoutResult.commission} tokens`);
+        this.logger.log(`[completeMatch] Winner received: ${payoutResult.winnings} tokens`);
+        this.logger.log(`[completeMatch] Transaction ID: ${payoutResult.transaction.id}`);
+      } catch (error) {
+        this.logger.error(`[completeMatch] ========== PAYOUT FAILED ==========`);
+        this.logger.error(`[completeMatch] Error:`, error);
+        // Continue with match completion even if payout fails
+      }
+    } else {
+      this.logger.warn(`[completeMatch] No winner ID found, skipping payout`);
+    }
+    
+    // Broadcast match complete
+    this.broadcastMatchComplete(matchId, match, result.winnerId);
+    
+    this.logger.log(`[completeMatch] Match ${matchId} completed, winner: ${result.winnerId}`);
+    this.logger.log(`[completeMatch] ========================================`);
   }
 
   /**
@@ -912,6 +1121,41 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
       match,
       syncReason: 'requested',
     });
+  }
+
+  /**
+   * DEBUG: Manually trigger round processing
+   */
+  @SubscribeMessage('debugProcessRound')
+  async handleDebugProcessRound(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() matchId: string,
+  ): Promise<void> {
+    const socketData = client.data as
+      | { userId?: string; username?: string }
+      | undefined;
+    const userId = socketData?.userId;
+
+    if (!userId) {
+      client.emit('error', 'User not authenticated');
+      return;
+    }
+
+    this.logger.log(`[DEBUG] Manually triggering processRound for match ${matchId}`);
+    
+    try {
+      await this.processRound(matchId);
+      this.logger.log(`[DEBUG] processRound completed successfully`);
+      client.emit('gameEvent', {
+        type: 'MATCH_UPDATE',
+        matchId,
+        data: { message: 'Round processed manually' },
+        timestamp: new Date(),
+      });
+    } catch (error) {
+      this.logger.error(`[DEBUG] Error in processRound:`, error);
+      client.emit('error', `Failed to process round: ${error.message}`);
+    }
   }
 
   /**

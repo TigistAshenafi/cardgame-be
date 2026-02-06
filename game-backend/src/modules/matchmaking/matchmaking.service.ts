@@ -42,17 +42,23 @@ export class MatchmakingService {
     }
 
     // Check if user has sufficient balance
+    console.log(`[MatchmakingService] Checking balance for user: ${creatorId}, stake: ${stakeAmount}`);
+    const currentBalance = await this.tokensService.getBalance(creatorId);
+    console.log(`[MatchmakingService] Current balance: ${currentBalance}`);
+    
     const hasSufficientBalance =
       await this.tokensService.validateSufficientBalance(
         creatorId,
         stakeAmount,
       );
 
+    console.log(`[MatchmakingService] Has sufficient balance: ${hasSufficientBalance}`);
+    
     if (!hasSufficientBalance) {
-      throw new BadRequestException('Insufficient token balance for stake');
+      throw new BadRequestException(`Insufficient token balance for stake. Required: ${stakeAmount}, Available: ${currentBalance}`);
     }
 
-    const client = this.supabaseService.getClient();
+    const client = this.supabaseService.getAdminClient();
 
     try {
       // Deduct stake from creator's balance
@@ -130,7 +136,7 @@ export class MatchmakingService {
    * @returns Updated match
    */
   async joinMatch(matchId: string, playerId: string): Promise<Match> {
-    const client = this.supabaseService.getClient();
+    const client = this.supabaseService.getAdminClient();
 
     try {
       // Get the match
@@ -214,7 +220,7 @@ export class MatchmakingService {
     limit: number = 20,
     userId?: string,
   ): Promise<Match[]> {
-    const client = this.supabaseService.getClient();
+    const client = this.supabaseService.getAdminClient();
 
     try {
       let query = client
@@ -291,7 +297,7 @@ export class MatchmakingService {
    * @returns Match details
    */
   async getMatch(matchId: string): Promise<Match> {
-    const client = this.supabaseService.getClient();
+    const client = this.supabaseService.getAdminClient();
 
     try {
       const response = await client
@@ -328,7 +334,7 @@ export class MatchmakingService {
    * @returns Array of user's matches
    */
   async getUserMatches(userId: string, limit: number = 50): Promise<Match[]> {
-    const client = this.supabaseService.getClient();
+    const client = this.supabaseService.getAdminClient();
 
     try {
       const { data: matches, error } = await client
@@ -362,7 +368,7 @@ export class MatchmakingService {
    * @returns Cancelled match
    */
   async cancelMatch(matchId: string, userId: string): Promise<Match> {
-    const client = this.supabaseService.getClient();
+    const client = this.supabaseService.getAdminClient();
 
     try {
       // Get the match
@@ -404,7 +410,6 @@ export class MatchmakingService {
         .from('matches')
         .update({
           status: 'cancelled',
-          updated_at: new Date().toISOString(),
         })
         .eq('id', matchId)
         .select()
@@ -452,7 +457,7 @@ export class MatchmakingService {
     creatorId: string,
     opponentId: string,
   ): Promise<Match> {
-    const client = this.supabaseService.getClient();
+    const client = this.supabaseService.getAdminClient();
 
     try {
       // Get user details for both players
@@ -516,7 +521,6 @@ export class MatchmakingService {
           opponent_id: opponentId,
           status: 'active',
           game_state: gameState,
-          updated_at: new Date().toISOString(),
         })
         .eq('id', matchId)
         .select()
@@ -606,5 +610,87 @@ export class MatchmakingService {
         ? new Date(match.completed_at)
         : undefined,
     };
+  }
+
+  /**
+   * Clean up expired waiting matches (older than 30 minutes)
+   * Automatically cancels and refunds stakes
+   */
+  async cleanupExpiredMatches(): Promise<number> {
+    const client = this.supabaseService.getAdminClient();
+    
+    try {
+      // Calculate cutoff time (30 minutes ago)
+      const thirtyMinutesAgo = new Date(Date.now() - 30 * 60 * 1000);
+      
+      console.log(`[MatchmakingService] Cleaning up matches older than ${thirtyMinutesAgo.toISOString()}`);
+      
+      // Find all waiting matches older than 30 minutes
+      const { data: expiredMatches, error: fetchError } = await client
+        .from('matches')
+        .select('*')
+        .eq('status', 'waiting')
+        .is('opponent_id', null)
+        .lt('created_at', thirtyMinutesAgo.toISOString());
+
+      if (fetchError) {
+        console.error('[MatchmakingService] Error fetching expired matches:', fetchError);
+        return 0;
+      }
+
+      if (!expiredMatches || expiredMatches.length === 0) {
+        console.log('[MatchmakingService] No expired matches found');
+        return 0;
+      }
+
+      console.log(`[MatchmakingService] Found ${expiredMatches.length} expired matches to clean up`);
+
+      let cleanedCount = 0;
+
+      // Cancel each expired match and refund stake
+      for (const match of expiredMatches) {
+        try {
+          const matchData = match as {
+            id: string;
+            creator_id: string;
+            stake_amount: number;
+          };
+
+          console.log(`[MatchmakingService] Cancelling expired match ${matchData.id}, refunding ${matchData.stake_amount} tokens to ${matchData.creator_id}`);
+
+          // Update match status to cancelled
+          const { error: updateError } = await client
+            .from('matches')
+            .update({ 
+              status: 'cancelled',
+              completed_at: new Date().toISOString()
+            })
+            .eq('id', matchData.id);
+
+          if (updateError) {
+            console.error(`[MatchmakingService] Error cancelling match ${matchData.id}:`, updateError);
+            continue;
+          }
+
+          // Refund stake to creator (no commission for expired matches)
+          await this.tokensService.awardWinnings(
+            matchData.creator_id,
+            matchData.stake_amount,
+            0, // No commission for refund
+          );
+
+          cleanedCount++;
+          console.log(`[MatchmakingService] Successfully cleaned up match ${matchData.id}`);
+        } catch (error) {
+          console.error(`[MatchmakingService] Error processing expired match:`, error);
+        }
+      }
+
+      console.log(`[MatchmakingService] Cleanup complete: ${cleanedCount} matches cancelled and refunded`);
+      return cleanedCount;
+    } catch (error) {
+      console.error('[MatchmakingService] Error in cleanupExpiredMatches:', error);
+      return 0;
+    }
   }
 }

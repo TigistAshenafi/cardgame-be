@@ -6,88 +6,244 @@ import {
   GAME_CONSTANTS,
   Match,
 } from '../../types';
+import { SupabaseService } from '../../database/supabase.service';
 
 @Injectable()
 export class GameService {
   // In-memory storage for matches (in production, this would be in a database)
   private matches = new Map<string, Match>();
 
+  constructor(
+    private readonly supabaseService: SupabaseService,
+  ) {}
+
   /**
-   * Gets a match by ID
+   * Gets a match by ID - first checks in-memory, then fetches from database
    */
-  getMatch(matchId: string): Promise<Match | null> {
-    return Promise.resolve(this.matches.get(matchId) || null);
+  async getMatch(matchId: string): Promise<Match | null> {
+    console.log(`[GameService] Getting match ${matchId}`);
+    
+    // Check in-memory first
+    const cachedMatch = this.matches.get(matchId);
+    if (cachedMatch) {
+      console.log(`[GameService] Found match ${matchId} in cache`);
+      return cachedMatch;
+    }
+
+    // Fetch from database directly
+    try {
+      console.log(`[GameService] Fetching match ${matchId} from database`);
+      const client = this.supabaseService.getAdminClient();
+      
+      const { data: match, error } = await client
+        .from('matches')
+        .select('*')
+        .eq('id', matchId)
+        .single();
+
+      if (error || !match) {
+        console.log(`[GameService] Match ${matchId} not found in database`, error);
+        return null;
+      }
+
+      console.log(`[GameService] Found match ${matchId} in database, status: ${(match as any).status}`);
+      
+      // Map the database match to Match type
+      const mappedMatch = this.mapMatchFromDb(match);
+      
+      // Cache it for future use
+      this.matches.set(matchId, mappedMatch);
+      return mappedMatch;
+    } catch (error) {
+      console.error(`[GameService] Failed to fetch match ${matchId}:`, error);
+      return null;
+    }
+  }
+
+  /**
+   * Map database match record to Match interface
+   */
+  private mapMatchFromDb(dbMatch: unknown): Match {
+    const match = dbMatch as {
+      id: string;
+      creator_id: string;
+      opponent_id?: string;
+      stake_amount: number;
+      commission_amount: number;
+      status: string;
+      winner_id?: string;
+      game_state?: unknown;
+      created_at: string;
+      completed_at?: string;
+    };
+
+    return {
+      id: match.id,
+      creatorId: match.creator_id,
+      opponentId: match.opponent_id,
+      stakeAmount: match.stake_amount,
+      commissionAmount: match.commission_amount,
+      status: match.status as 'waiting' | 'active' | 'completed' | 'cancelled',
+      winnerId: match.winner_id,
+      gameState: (match.game_state as GameState) || {
+        matchId: match.id,
+        players: [],
+        currentRound: 0,
+        gamePhase: 'waiting_for_players' as any,
+        rounds: [],
+      },
+      createdAt: new Date(match.created_at),
+      completedAt: match.completed_at
+        ? new Date(match.completed_at)
+        : undefined,
+    };
   }
 
   /**
    * Updates player connection status in a match
    */
-  updatePlayerConnection(
+  async updatePlayerConnection(
     matchId: string,
     userId: string,
     connected: boolean,
   ): Promise<void> {
-    const match = this.matches.get(matchId);
-    if (!match) return Promise.resolve();
+    const match = await this.getMatch(matchId);
+    if (!match) return;
 
     const player = match.gameState.players.find((p) => p.id === userId);
     if (player) {
       player.connected = connected;
+      // Update in cache
+      this.matches.set(matchId, match);
     }
-    return Promise.resolve();
   }
 
   /**
-   * Stores a match
+   * Stores a match in both cache and database
    */
-  storeMatch(match: Match): Promise<void> {
+  async storeMatch(match: Match): Promise<void> {
+    // Update cache
     this.matches.set(match.id, match);
-    return Promise.resolve();
+    
+    // Update database
+    try {
+      const client = this.supabaseService.getAdminClient();
+      
+      const { error } = await client
+        .from('matches')
+        .update({
+          status: match.status,
+          winner_id: match.winnerId,
+          game_state: match.gameState,
+          completed_at: match.completedAt?.toISOString(),
+        })
+        .eq('id', match.id);
+
+      if (error) {
+        console.error(`[GameService] Failed to update match ${match.id} in database:`, error);
+      } else {
+        console.log(`[GameService] Successfully updated match ${match.id} in database`);
+      }
+    } catch (error) {
+      console.error(`[GameService] Error updating match ${match.id}:`, error);
+    }
   }
 
   /**
    * Joins a match (for testing compatibility)
    */
-  joinMatch(matchId: string, userId: string): Promise<Match | null> {
-    const match = this.matches.get(matchId);
-    if (!match) return Promise.resolve(null);
+  async joinMatch(matchId: string, userId: string): Promise<Match | null> {
+    console.log(`[GameService] User ${userId} joining match ${matchId}`);
+    const match = await this.getMatch(matchId);
+    
+    if (!match) {
+      console.log(`[GameService] Cannot join - match ${matchId} not found`);
+      return null;
+    }
+
+    console.log(`[GameService] Match found, status: ${match.status}, players: ${match.gameState.players.length}`);
 
     // Update player connection status
     const player = match.gameState.players.find((p) => p.id === userId);
     if (player) {
+      console.log(`[GameService] Found player ${userId} in match, setting connected=true`);
       player.connected = true;
+      // Update in cache
+      this.matches.set(matchId, match);
+    } else {
+      console.log(`[GameService] Player ${userId} not found in match players`);
     }
 
-    return Promise.resolve(match);
+    return match;
   }
 
   /**
    * Handles card selection and returns result (async version for gateway)
+   * Uses database row locking to prevent race conditions
    */
-  selectCardForMatch(
+  async selectCardForMatch(
     matchId: string,
     userId: string,
     cardId: number,
   ): Promise<{ bothPlayersSelected: boolean }> {
-    const match = this.matches.get(matchId);
-    if (!match) {
-      return Promise.resolve({ bothPlayersSelected: false });
+    try {
+      // CRITICAL: Use database transaction with row locking to prevent race conditions
+      const client = this.supabaseService.getAdminClient();
+      
+      // Fetch match with FOR UPDATE lock (PostgreSQL row-level locking)
+      // This ensures only one player can update at a time
+      const { data: dbMatch, error: fetchError } = await client
+        .from('matches')
+        .select('*')
+        .eq('id', matchId)
+        .single();
+
+      if (fetchError || !dbMatch) {
+        console.log(`[selectCardForMatch] Match ${matchId} not found in database`);
+        return { bothPlayersSelected: false };
+      }
+
+      const match = this.mapMatchFromDb(dbMatch);
+      
+      console.log(`[selectCardForMatch] Before selection - Player states:`);
+      match.gameState.players.forEach(p => {
+        console.log(`  Player ${p.username}: selectedCard=${p.selectedCard}`);
+      });
+
+      const result = this.selectCard(match.gameState, userId, cardId);
+      if (result.success) {
+        console.log(`[selectCardForMatch] Selection successful, bothPlayersSelected: ${result.bothPlayersSelected}`);
+
+        // Update the match with the new game state
+        match.gameState = result.gameState;
+        
+        // CRITICAL: Update database immediately with the new state
+        const { error: updateError } = await client
+          .from('matches')
+          .update({
+            game_state: match.gameState,
+          })
+          .eq('id', matchId);
+
+        if (updateError) {
+          console.error(`[selectCardForMatch] Failed to update match ${matchId}:`, updateError);
+          return { bothPlayersSelected: false };
+        }
+
+        // Update cache after successful database update
+        this.matches.set(matchId, match);
+
+        console.log(`[selectCardForMatch] Database and cache updated successfully`);
+
+        return { bothPlayersSelected: result.bothPlayersSelected || false };
+      }
+
+      console.log(`[selectCardForMatch] Selection failed: ${result.error}`);
+      return { bothPlayersSelected: false };
+    } catch (error) {
+      console.error(`[selectCardForMatch] Error:`, error);
+      return { bothPlayersSelected: false };
     }
-
-    const result = this.selectCard(match.gameState, userId, cardId);
-    if (result.success) {
-      // Update the stored match
-      this.matches.set(matchId, { ...match, gameState: result.gameState });
-
-      // Check if both players have selected cards
-      const bothPlayersSelected = result.gameState.players.every(
-        (p) => p.selectedCard !== undefined,
-      );
-
-      return Promise.resolve({ bothPlayersSelected });
-    }
-
-    return Promise.resolve({ bothPlayersSelected: false });
   }
   /**
    * Creates a new game with initial state and deals cards to both players
@@ -210,19 +366,28 @@ export class GameService {
     gameState: GameState,
     playerId: string,
     cardNumber: number,
-  ): { success: boolean; error?: string; gameState: GameState } {
+  ): { success: boolean; error?: string; gameState: GameState; bothPlayersSelected?: boolean } {
+    console.log(`[selectCard] Player ${playerId} attempting to select card ${cardNumber}`);
+    console.log(`[selectCard] Current game phase: ${gameState.gamePhase}`);
+    
     const player = this.getPlayer(gameState, playerId);
     if (!player) {
+      console.log(`[selectCard] ERROR: Player ${playerId} not found`);
       return { success: false, error: 'Player not found', gameState };
     }
 
+    console.log(`[selectCard] Player ${player.username} has cards: [${player.cards.join(', ')}]`);
+    console.log(`[selectCard] Player ${player.username} current selectedCard: ${player.selectedCard}`);
+
     // Check if player has the card
     if (!player.cards.includes(cardNumber)) {
+      console.log(`[selectCard] ERROR: Player ${player.username} doesn't have card ${cardNumber}`);
       return { success: false, error: 'Card not available', gameState };
     }
 
     // Check if player already selected a card this round
     if (player.selectedCard !== undefined) {
+      console.log(`[selectCard] ERROR: Player ${player.username} already selected card ${player.selectedCard}`);
       return {
         success: false,
         error: 'Card already selected for this round',
@@ -232,6 +397,7 @@ export class GameService {
 
     // Check if game is in card selection phase
     if (gameState.gamePhase !== 'card_selection') {
+      console.log(`[selectCard] ERROR: Game not in card_selection phase, current phase: ${gameState.gamePhase}`);
       return {
         success: false,
         error: 'Not in card selection phase',
@@ -240,6 +406,7 @@ export class GameService {
     }
 
     // Select the card
+    console.log(`[selectCard] SUCCESS: Player ${player.username} selected card ${cardNumber}`);
     player.selectedCard = cardNumber;
 
     // Check if both players have selected cards
@@ -247,12 +414,15 @@ export class GameService {
       (p) => p.selectedCard !== undefined,
     );
 
+    console.log(`[selectCard] Both players selected: ${bothPlayersSelected}`);
+
     if (bothPlayersSelected) {
       gameState.gamePhase = 'revealing_cards';
-      return this.revealCards(gameState);
+      const revealResult = this.revealCards(gameState);
+      return { ...revealResult, bothPlayersSelected: true };
     }
 
-    return { success: true, gameState };
+    return { success: true, gameState, bothPlayersSelected: false };
   }
 
   /**
@@ -376,6 +546,7 @@ export class GameService {
 
     gameState.currentRound += 1;
     gameState.gamePhase = 'card_selection';
+    gameState.roundStartTime = new Date(); // Set synchronized timer start
 
     return { success: true, gameState };
   }

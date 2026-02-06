@@ -214,4 +214,8 @@ export class AuthService {
   initializeCloudflareChallenge(): { siteKey: string } {
     return this.cloudflareService.initializeChallenge();
   }
+
+  async getUserById(userId: string): Promise<User | null> {
+    return this.userService.findUserById(userId);
+  }
 }

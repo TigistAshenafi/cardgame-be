@@ -27,6 +27,11 @@ export class MatchmakingController {
     @Body() body: { stakeAmount: number },
   ): Promise<ApiResponse<Match>> {
     try {
+      console.log('[MatchmakingController] Create match request');
+      console.log('[MatchmakingController] User:', JSON.stringify(user, null, 2));
+      console.log('[MatchmakingController] User ID:', user.id);
+      console.log('[MatchmakingController] Stake amount:', body.stakeAmount);
+      
       const match = await this.matchmakingService.createMatch(
         user.id,
         body.stakeAmount,
@@ -37,6 +42,7 @@ export class MatchmakingController {
         message: 'Match created successfully',
       };
     } catch (error) {
+      console.error('[MatchmakingController] Error creating match:', error);
       return {
         success: false,
         error: error instanceof Error ? error.message : 'Failed to create match',
@@ -111,6 +117,28 @@ export class MatchmakingController {
         success: false,
         error:
           error instanceof Error ? error.message : 'Failed to fetch user matches',
+      };
+    }
+  }
+
+  @Get('debug/balance')
+  async getDebugBalance(@GetUser() user: User): Promise<any> {
+    try {
+      console.log('[MatchmakingController] Debug balance check for user:', user.id);
+      // This is a temporary debug endpoint - import TokensService if needed
+      return {
+        success: true,
+        data: {
+          userId: user.id,
+          username: user.username,
+          tokenBalanceFromUser: user.tokenBalance,
+          message: 'Check backend logs for database balance query',
+        },
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to get balance',
       };
     }
   }
