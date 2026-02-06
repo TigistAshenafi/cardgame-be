@@ -205,15 +205,19 @@ export class MatchmakingService {
   }
 
   /**
-   * Get available matches for joining
+   * Get available matches for joining (excludes user's own matches)
+   * @param userId - Optional user ID to exclude their own matches
    * @param limit - Maximum number of matches to return
    * @returns Array of available matches
    */
-  async getAvailableMatches(limit: number = 20): Promise<Match[]> {
+  async getAvailableMatches(
+    limit: number = 20,
+    userId?: string,
+  ): Promise<Match[]> {
     const client = this.supabaseService.getClient();
 
     try {
-      const { data: matches, error } = await client
+      let query = client
         .from('matches')
         .select('*')
         .eq('status', 'waiting')
@@ -221,10 +225,53 @@ export class MatchmakingService {
         .order('created_at', { ascending: false })
         .limit(limit);
 
+      // Exclude user's own matches if userId is provided
+      if (userId) {
+        query = query.neq('creator_id', userId);
+      }
+
+      const { data: matches, error } = await query;
+
       if (error) {
         throw new InternalServerErrorException(
           `Failed to fetch available matches: ${(error as Error).message}`,
         );
+      }
+
+      // Fetch creator usernames for all matches
+      if (matches && matches.length > 0) {
+        const creatorIds = matches.map((m: any) => m.creator_id);
+        const { data: users } = await client
+          .from('users')
+          .select('id, username')
+          .in('id', creatorIds);
+
+        const userMap = new Map(
+          (users || []).map((u: any) => [u.id, u.username]),
+        );
+
+        // Enrich matches with creator usernames
+        return matches.map((match) => {
+          const mappedMatch = this.mapMatchFromDb(match);
+          const creatorUsername = userMap.get(
+            (match as any).creator_id,
+          ) as string;
+          if (
+            creatorUsername &&
+            mappedMatch.gameState.players.length === 0
+          ) {
+            mappedMatch.gameState.players = [
+              {
+                id: mappedMatch.creatorId,
+                username: creatorUsername,
+                cards: [],
+                score: 0,
+                connected: false,
+              },
+            ];
+          }
+          return mappedMatch;
+        });
       }
 
       return matches.map(this.mapMatchFromDb);
