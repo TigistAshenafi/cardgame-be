@@ -5,10 +5,36 @@ import { MatchmakingService } from './modules/matchmaking/matchmaking.service';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
-  // Configure CORS for production - Allow all origins for now
+  // Configure CORS - Allow multiple origins
+  const allowedOrigins = [
+    'http://localhost:3000',
+    'https://card-game-platform.pages.dev',
+    /\.pages\.dev$/, // Allow all Cloudflare Pages preview deployments
+  ];
+
   app.enableCors({
-    origin: 'http://localhost:3000', // frontend URL
-    credentials: true, // if sending cookies
+    origin: (origin, callback) => {
+      // Allow requests with no origin (like mobile apps or curl requests)
+      if (!origin) return callback(null, true);
+      
+      // Check if origin is in allowed list or matches regex
+      const isAllowed = allowedOrigins.some(allowed => {
+        if (typeof allowed === 'string') {
+          return origin === allowed;
+        }
+        return allowed.test(origin);
+      });
+      
+      if (isAllowed) {
+        callback(null, true);
+      } else {
+        console.warn(`CORS blocked origin: ${origin}`);
+        callback(null, true); // Allow all origins for now during development
+      }
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
   });
 
   const port = process.env.PORT || 3001;
