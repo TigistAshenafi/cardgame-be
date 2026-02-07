@@ -153,18 +153,16 @@ describe('TokensService', () => {
     });
 
     it('should have all required methods', () => {
-      expect(service.purchaseTokens).toBeInstanceOf(Function);
-      expect(service.deductStake).toBeInstanceOf(Function);
-      expect(service.awardWinnings).toBeInstanceOf(Function);
-      expect(service.initiateWithdrawal).toBeInstanceOf(Function);
-      expect(service.getBalance).toBeInstanceOf(Function);
-      expect(service.getTransactionHistory).toBeInstanceOf(Function);
-      expect(service.calculateCommission).toBeInstanceOf(Function);
-      expect(service.calculateWinnerRewardDistribution).toBeInstanceOf(
-        Function,
-      );
-      expect(service.processMatchConclusion).toBeInstanceOf(Function);
-      expect(service.validateSufficientBalance).toBeInstanceOf(Function);
+      expect(typeof service.purchaseTokens).toBe('function');
+      expect(typeof service.deductStake).toBe('function');
+      expect(typeof service.awardWinnings).toBe('function');
+      expect(typeof service.initiateWithdrawal).toBe('function');
+      expect(typeof service.getBalance).toBe('function');
+      expect(typeof service.getTransactionHistory).toBe('function');
+      expect(typeof service.calculateCommission).toBe('function');
+      expect(typeof service.calculateWinnerRewardDistribution).toBe('function');
+      expect(typeof service.processMatchConclusion).toBe('function');
+      expect(typeof service.validateSufficientBalance).toBe('function');
     });
   });
 
