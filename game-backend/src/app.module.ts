@@ -8,6 +8,7 @@ import { GameModule } from './modules/game/game.module';
 import { SocketModule } from './modules/sockets/socket.module';
 import { KycModule } from './modules/kyc/kyc.module';
 import { TokensModule } from './modules/tokens/tokens.module';
+import { MatchmakingModule } from './modules/matchmaking/matchmaking.module';
 import databaseConfig from './config/database.config';
 import redisConfig from './config/redis.config';
 import socketConfig from './config/socket.config';
@@ -25,6 +26,7 @@ import socketConfig from './config/socket.config';
     SocketModule,
     KycModule,
     TokensModule,
+    MatchmakingModule,
   ],
   controllers: [AppController],
   providers: [AppService],
