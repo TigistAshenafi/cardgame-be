@@ -18,6 +18,7 @@ import { KycService, KycDocument } from './kyc.service';
 import type { KycStatusUpdate } from './kyc.service';
 import { ApiResponse } from '../../types';
 import type { User } from '../../types';
+import type { Multer } from 'multer';
 
 @Controller('kyc')
 @UseGuards(JwtAuthGuard)
