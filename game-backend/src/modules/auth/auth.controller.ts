@@ -142,6 +142,25 @@ export class AuthController {
     };
   }
 
+  @UseGuards(JwtAuthGuard)
+  @Get('stats')
+  async getGameStats(@GetUser() user: User): Promise<ApiResponse<any>> {
+    try {
+      const stats = await this.authService.getGameStats(user.id);
+      
+      return {
+        success: true,
+        data: stats,
+        message: 'Game statistics retrieved successfully',
+      };
+    } catch (err) {
+      return {
+        success: false,
+        error: this.getErrorMessage(err),
+      };
+    }
+  }
+
   private getErrorMessage(error: unknown): string {
     if (error instanceof Error) {
       return error.message;

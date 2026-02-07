@@ -294,46 +294,8 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
         this.broadcastToMatch(matchId, 'error', 'Failed to process round');
       }
     } else {
-      // SINGLE PLAYER TEST MODE: If only one player selected, wait 3 seconds then auto-select for other player
-      this.logger.log(`[handleSelectCard] Only one player selected. Waiting 3 seconds for second player...`);
-      
-      setTimeout(async () => {
-        const match = await this.gameService.getMatch(matchId);
-        if (!match) return;
-        
-        // Check if still only one player selected
-        const playersWithSelection = match.gameState.players.filter(p => p.selectedCard !== undefined);
-        if (playersWithSelection.length === 1) {
-          this.logger.log(`[handleSelectCard] Auto-selecting for second player (test mode)`);
-          
-          // Find player without selection
-          const playerWithoutSelection = match.gameState.players.find(p => p.selectedCard === undefined);
-          if (playerWithoutSelection && playerWithoutSelection.cards.length > 0) {
-            // Auto-select random card
-            const randomCard = playerWithoutSelection.cards[Math.floor(Math.random() * playerWithoutSelection.cards.length)];
-            this.logger.log(`[handleSelectCard] Auto-selected card ${randomCard} for player ${playerWithoutSelection.username}`);
-            
-            // Process the selection
-            const autoResult = await this.gameService.selectCardForMatch(matchId, playerWithoutSelection.id, randomCard);
-            
-            if (autoResult.bothPlayersSelected) {
-              this.logger.log(`[handleSelectCard] Both players now selected (one auto), processing round...`);
-              
-              // Broadcast the auto-selection
-              this.broadcastToMatch(matchId, 'cardSelected', playerWithoutSelection.id);
-              
-              // Get updated match and broadcast
-              const updatedMatch = await this.gameService.getMatch(matchId);
-              if (updatedMatch) {
-                this.broadcastGameStateUpdate(matchId, updatedMatch);
-              }
-              
-              // Process the round
-              await this.processRound(matchId);
-            }
-          }
-        }
-      }, 3000);
+      // Wait for the other player to select their card
+      this.logger.log(`[handleSelectCard] Waiting for other player to select their card in match ${matchId}`);
     }
   }
 

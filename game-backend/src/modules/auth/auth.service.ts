@@ -218,4 +218,8 @@ export class AuthService {
   async getUserById(userId: string): Promise<User | null> {
     return this.userService.findUserById(userId);
   }
+
+  async getGameStats(userId: string): Promise<any> {
+    return this.userService.getGameStats(userId);
+  }
 }

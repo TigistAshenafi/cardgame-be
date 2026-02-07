@@ -11,6 +11,28 @@ import * as crypto from 'crypto';
 export class UserService {
   constructor(private readonly supabaseService: SupabaseService) {}
 
+  /**
+   * Normalize phone number to E.164 format for Ethiopia (+251)
+   * Converts: 0983250692 -> +251983250692
+   * Keeps: +251983250692 -> +251983250692
+   */
+  private normalizePhoneNumber(phoneNumber: string): string {
+    // Remove all spaces, dashes, and parentheses
+    let normalized = phoneNumber.replace(/[\s\-\(\)]/g, '');
+    
+    // If it starts with 0, replace with +251 (Ethiopia country code)
+    if (normalized.startsWith('0')) {
+      normalized = '+251' + normalized.substring(1);
+    }
+    
+    // If it doesn't start with +, assume it's Ethiopian and add +251
+    if (!normalized.startsWith('+')) {
+      normalized = '+251' + normalized;
+    }
+    
+    return normalized;
+  }
+
   async createUser(
     username: string,
     phoneNumber: string,
@@ -19,11 +41,14 @@ export class UserService {
   ): Promise<{ user: User }> {
     const client = this.supabaseService.getAdminClient();
 
+    // Normalize the phone number before checking/storing
+    const normalizedPhone = this.normalizePhoneNumber(phoneNumber);
+
     // Check if phone number already exists in our custom users table
     const { data: existingUser } = await client
       .from('users')
       .select('phone_number')
-      .eq('phone_number', phoneNumber)
+      .eq('phone_number', normalizedPhone)
       .single();
 
     if (existingUser) {
@@ -39,13 +64,13 @@ export class UserService {
     const { v4: uuidv4 } = require('uuid');
     const userId = uuidv4();
 
-    // Insert user into our custom users table
+    // Insert user into our custom users table with normalized phone
     const { data: userData, error: insertError } = await client
       .from('users')
       .insert({
         id: userId,
         username: username,
-        phone_number: phoneNumber,
+        phone_number: normalizedPhone, // Store normalized phone
         password_hash: hashedPassword,
         token_balance: 0,
         kyc_status: 'pending',
@@ -108,11 +133,14 @@ export class UserService {
   ): Promise<{ user: User; session: any }> {
     const client = this.supabaseService.getAdminClient();
 
+    // Normalize the phone number before searching
+    const normalizedPhone = this.normalizePhoneNumber(phoneNumber);
+
     // Find user by phone number in our custom users table
     const { data: userData, error: findError } = await client
       .from('users')
       .select('*')
-      .eq('phone_number', phoneNumber)
+      .eq('phone_number', normalizedPhone)
       .single();
 
     if (findError || !userData) {
@@ -166,11 +194,14 @@ export class UserService {
   async findUserByPhoneNumber(phoneNumber: string): Promise<User | null> {
     const client = this.supabaseService.getAdminClient();
 
+    // Normalize the phone number before searching
+    const normalizedPhone = this.normalizePhoneNumber(phoneNumber);
+
     // Search users by phone number in our custom users table
     const { data: userData, error } = await client
       .from('users')
       .select('*')
-      .eq('phone_number', phoneNumber)
+      .eq('phone_number', normalizedPhone)
       .single();
 
     if (error || !userData) {
@@ -310,6 +341,109 @@ export class UserService {
     ].join('|');
 
     return crypto.createHash('sha256').update(fingerprintString).digest('hex');
+  }
+
+  async getGameStats(userId: string): Promise<{
+    totalMatches: number;
+    matchesWon: number;
+    matchesLost: number;
+    winRate: number;
+    totalTokensWon: number;
+    totalTokensLost: number;
+    currentStreak: number;
+    bestStreak: number;
+  }> {
+    const client = this.supabaseService.getAdminClient();
+
+    // Get all completed matches where user participated
+    const { data: matches, error: matchesError } = await client
+      .from('matches')
+      .select('id, creator_id, opponent_id, winner_id, stake_amount, commission_amount, completed_at')
+      .or(`creator_id.eq.${userId},opponent_id.eq.${userId}`)
+      .eq('status', 'completed')
+      .order('completed_at', { ascending: true });
+
+    if (matchesError) {
+      throw new BadRequestException(
+        `Failed to fetch match statistics: ${matchesError.message}`,
+      );
+    }
+
+    // Calculate match statistics
+    const totalMatches = matches?.length || 0;
+    let matchesWon = 0;
+    let matchesLost = 0;
+    let currentStreak = 0;
+    let bestStreak = 0;
+    let tempStreak = 0;
+
+    if (matches && matches.length > 0) {
+      for (const match of matches) {
+        if (match.winner_id === userId) {
+          matchesWon++;
+          tempStreak++;
+          if (tempStreak > bestStreak) {
+            bestStreak = tempStreak;
+          }
+        } else {
+          matchesLost++;
+          tempStreak = 0;
+        }
+      }
+      
+      // Current streak is the last consecutive wins
+      for (let i = matches.length - 1; i >= 0; i--) {
+        if (matches[i].winner_id === userId) {
+          currentStreak++;
+        } else {
+          break;
+        }
+      }
+    }
+
+    const winRate = totalMatches > 0 ? Math.round((matchesWon / totalMatches) * 100) : 0;
+
+    // Get token transactions
+    const { data: winningsTransactions, error: winningsError } = await client
+      .from('transactions')
+      .select('amount')
+      .eq('user_id', userId)
+      .eq('type', 'winnings')
+      .eq('status', 'completed');
+
+    if (winningsError) {
+      throw new BadRequestException(
+        `Failed to fetch winnings: ${winningsError.message}`,
+      );
+    }
+
+    const { data: stakeTransactions, error: stakeError } = await client
+      .from('transactions')
+      .select('amount')
+      .eq('user_id', userId)
+      .eq('type', 'stake')
+      .eq('status', 'completed');
+
+    if (stakeError) {
+      throw new BadRequestException(
+        `Failed to fetch stakes: ${stakeError.message}`,
+      );
+    }
+
+    // Calculate token statistics
+    const totalTokensWon = winningsTransactions?.reduce((sum, t) => sum + Number(t.amount), 0) || 0;
+    const totalTokensLost = stakeTransactions?.reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0) || 0;
+
+    return {
+      totalMatches,
+      matchesWon,
+      matchesLost,
+      winRate,
+      totalTokensWon,
+      totalTokensLost,
+      currentStreak,
+      bestStreak,
+    };
   }
 
 }
