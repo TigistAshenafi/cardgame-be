@@ -572,7 +572,7 @@ export class GameService {
   /**
    * Determines the winner of the entire game after all rounds
    * Requirements: 5.6 - Declare player with most points as winner
-   * Requirements: 5.7 - Implement tiebreaker mechanism
+   * Requirements: 5.7 - Handle tie scenarios properly
    */
   determineGameWinner(gameState: GameState): {
     winnerId?: string;
@@ -585,18 +585,17 @@ export class GameService {
     } else if (player2.score > player1.score) {
       return { winnerId: player2.id, isTie: false };
     } else {
-      // Tie - implement tiebreaker mechanism
-      const tiebreakerResult = this.resolveTiebreaker(gameState);
-      return tiebreakerResult;
+      // Scores are equal - this is a true tie
+      // No winner, stakes are returned to both players
+      return { winnerId: undefined, isTie: true };
     }
   }
 
   /**
-   * Implements tiebreaker mechanism for tied games
+   * Implements tiebreaker mechanism for tied games (DEPRECATED - not used)
    * Requirements: 5.7 - Tiebreaker mechanism for tied games
-   * Tiebreaker rule: Player who won the last round wins the game
-   * If no clear last round winner, player who won the most recent round wins
-   * If still tied, player1 wins (arbitrary but consistent)
+   * Note: Current implementation treats equal scores as true ties
+   * This method is kept for potential future use if tiebreaker rules are needed
    */
   private resolveTiebreaker(gameState: GameState): {
     winnerId?: string;
@@ -610,8 +609,8 @@ export class GameService {
       }
     }
 
-    // If no round had a winner (all ties), player1 wins by default
-    return { winnerId: gameState.players[0].id, isTie: false };
+    // If no round had a winner (all ties), return true tie
+    return { winnerId: undefined, isTie: true };
   }
 
   /**

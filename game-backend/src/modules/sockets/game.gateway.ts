@@ -396,14 +396,38 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     
     this.logger.log(`[completeMatch] ========== MATCH COMPLETE ==========`);
     this.logger.log(`[completeMatch] Match ID: ${matchId}`);
-    this.logger.log(`[completeMatch] Winner ID: ${result.winnerId}`);
+    this.logger.log(`[completeMatch] Winner ID: ${result.winnerId || 'TIE'}`);
+    this.logger.log(`[completeMatch] Is Tie: ${result.isTie}`);
     this.logger.log(`[completeMatch] Stake per player: ${match.stakeAmount}`);
     
     // Update match in storage
     await this.gameService.storeMatch(match);
     
-    // Process winner payout
-    if (match.winnerId) {
+    // Process payout based on result
+    if (result.isTie) {
+      // Handle tie - refund both players their stakes
+      try {
+        this.logger.log(`[completeMatch] ========== PROCESSING TIE REFUNDS ==========`);
+        this.logger.log(`[completeMatch] Refunding ${match.stakeAmount} tokens to each player`);
+        
+        const [player1, player2] = match.gameState.players;
+        
+        // Refund player 1
+        await this.tokensService.refundStake(player1.id, match.stakeAmount, match.id);
+        this.logger.log(`[completeMatch] Refunded ${match.stakeAmount} tokens to player 1: ${player1.id}`);
+        
+        // Refund player 2
+        await this.tokensService.refundStake(player2.id, match.stakeAmount, match.id);
+        this.logger.log(`[completeMatch] Refunded ${match.stakeAmount} tokens to player 2: ${player2.id}`);
+        
+        this.logger.log(`[completeMatch] ========== TIE REFUNDS SUCCESSFUL ==========`);
+      } catch (error) {
+        this.logger.error(`[completeMatch] ========== TIE REFUND FAILED ==========`);
+        this.logger.error(`[completeMatch] Error:`, error);
+        // Continue with match completion even if refund fails
+      }
+    } else if (match.winnerId) {
+      // Handle winner - process normal payout
       try {
         const totalStake = match.stakeAmount * 2; // Both players' stakes
         this.logger.log(`[completeMatch] ========== PROCESSING PAYOUT ==========`);
@@ -426,13 +450,13 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
         // Continue with match completion even if payout fails
       }
     } else {
-      this.logger.warn(`[completeMatch] No winner ID found, skipping payout`);
+      this.logger.warn(`[completeMatch] No winner ID and not a tie - unexpected state`);
     }
     
     // Broadcast match complete
     this.broadcastMatchComplete(matchId, match, result.winnerId);
     
-    this.logger.log(`[completeMatch] Match ${matchId} completed, winner: ${result.winnerId}`);
+    this.logger.log(`[completeMatch] Match ${matchId} completed, winner: ${result.winnerId || 'TIE'}`);
     this.logger.log(`[completeMatch] ========================================`);
   }
 

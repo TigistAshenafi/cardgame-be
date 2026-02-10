@@ -771,6 +771,136 @@ export class TokensService {
   }
 
   /**
+   * Refund stake to a player in case of a tie
+   * @param userId - User ID to refund
+   * @param amount - Amount to refund
+   * @param matchId - Match ID for reference
+   * @returns Transaction record
+   */
+  async refundStake(
+    userId: string,
+    amount: number,
+    matchId: string,
+  ): Promise<Transaction> {
+    if (amount <= 0) {
+      throw new BadRequestException('Refund amount must be positive');
+    }
+
+    if (!userId || !matchId) {
+      throw new BadRequestException('User ID and Match ID are required');
+    }
+
+    const client = this.supabaseService.getAdminClient();
+
+    try {
+      // Create transaction record for refund
+      const refundResponse = await client
+        .from('transactions')
+        .insert({
+          user_id: userId,
+          type: 'refund' as const,
+          amount: amount,
+          status: 'pending' as const,
+          payment_reference: `match_${matchId}_refund_${Date.now()}`,
+        })
+        .select()
+        .single();
+
+      const refundTypedResponse = refundResponse as {
+        data: unknown;
+        error: unknown;
+      };
+      const { data: transaction, error: transactionError } =
+        refundTypedResponse;
+
+      if (transactionError) {
+        const errorObj = transactionError as { message?: string };
+        throw new InternalServerErrorException(
+          `Failed to create refund transaction: ${errorObj.message || 'Unknown error'}`,
+        );
+      }
+
+      const dbTransaction = this.castDbTransaction(transaction);
+
+      // Get current balance
+      const userBalanceResponse = await client
+        .from('users')
+        .select('token_balance')
+        .eq('id', userId)
+        .single();
+
+      const userBalanceTypedResponse = userBalanceResponse as {
+        data: unknown;
+        error: unknown;
+      };
+      const { data: currentUser, error: fetchError } =
+        userBalanceTypedResponse;
+
+      if (fetchError) {
+        await client
+          .from('transactions')
+          .update({ status: 'failed' })
+          .eq('id', dbTransaction.id);
+        const errorObj = fetchError as { message?: string };
+        throw new InternalServerErrorException(
+          `Failed to fetch current balance: ${errorObj.message || 'Unknown error'}`,
+        );
+      }
+
+      const userBalance = this.castUserBalance(currentUser);
+      const newBalance = userBalance.token_balance + amount;
+
+      // Update user balance
+      const { error: balanceError } = await client
+        .from('users')
+        .update({
+          token_balance: newBalance,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', userId);
+
+      if (balanceError) {
+        // Mark transaction as failed
+        await client
+          .from('transactions')
+          .update({ status: 'failed' })
+          .eq('id', dbTransaction.id);
+
+        throw new InternalServerErrorException(
+          `Failed to refund stake: ${balanceError.message}`,
+        );
+      }
+
+      // Mark transaction as completed
+      const { data: completedTransaction, error: updateError } = await client
+        .from('transactions')
+        .update({ status: 'completed' })
+        .eq('id', dbTransaction.id)
+        .select()
+        .single();
+
+      if (updateError || !completedTransaction) {
+        throw new InternalServerErrorException(
+          `Failed to complete refund transaction: ${updateError?.message || 'No transaction returned'}`,
+        );
+      }
+
+      const finalTransaction = this.castDbTransaction(completedTransaction);
+      return this.mapTransactionFromDb(finalTransaction);
+    } catch (error) {
+      if (
+        error instanceof BadRequestException ||
+        error instanceof InternalServerErrorException
+      ) {
+        throw error;
+      }
+      throw new InternalServerErrorException(
+        `Refund processing failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+      );
+    }
+  }
+
+  /**
    * Calculate winner reward distribution for a match
    * @param totalStake - Total stake amount from both players
    * @param commissionRate - Commission rate (default from constants)

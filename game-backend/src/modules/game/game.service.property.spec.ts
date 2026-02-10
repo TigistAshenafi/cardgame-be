@@ -523,9 +523,9 @@ describe('GameService Property Tests', () => {
                 expect(winnerResult.winnerId).toBe(player2Id);
                 expect(winnerResult.isTie).toBe(false);
               } else {
-                // Tie case - tiebreaker should determine winner
-                expect(winnerResult.winnerId).toBeDefined();
-                expect(winnerResult.isTie).toBe(false);
+                // Tie case - no winner, stakes refunded
+                expect(winnerResult.winnerId).toBeUndefined();
+                expect(winnerResult.isTie).toBe(true);
               }
 
               // Game should be marked as complete
@@ -537,7 +537,7 @@ describe('GameService Property Tests', () => {
         );
       });
 
-      it('should implement consistent tiebreaker mechanism for any tied game', () => {
+      it('should handle tied games correctly', () => {
         fc.assert(
           fc.property(
             matchIdArb,
@@ -561,7 +561,7 @@ describe('GameService Property Tests', () => {
               gameState.currentRound = 6; // Game complete
               gameState.gamePhase = 'match_complete';
 
-              // Set up rounds with some having winners for tiebreaker testing
+              // Set up rounds with some having winners
               gameState.rounds[0].completed = true;
               gameState.rounds[0].winnerId = player1Id;
               gameState.rounds[1].completed = true;
@@ -577,13 +577,15 @@ describe('GameService Property Tests', () => {
               const result1 = service.determineGameWinner(gameState);
               const result2 = service.determineGameWinner(gameState);
 
-              // Assert - Tiebreaker should be consistent
+              // Assert - Tied games should have no winner
+              expect(result1.winnerId).toBeUndefined();
+              expect(result1.isTie).toBe(true);
+              expect(result2.winnerId).toBeUndefined();
+              expect(result2.isTie).toBe(true);
+              
+              // Results should be consistent
               expect(result1.winnerId).toBe(result2.winnerId);
-              expect(result1.isTie).toBe(false);
-              expect(result2.isTie).toBe(false);
-
-              // In this case, player2 should win (won the last round)
-              expect(result1.winnerId).toBe(player2Id);
+              expect(result1.isTie).toBe(result2.isTie);
             },
           ),
           { numRuns: 100 },
