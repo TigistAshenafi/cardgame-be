@@ -62,9 +62,6 @@ export class TokensService {
       throw new BadRequestException('Purchase amount must be positive');
     }
 
-    // Suppress unused parameter warning as this is for future payment processor integration
-    void paymentMethod;
-
     const client = this.supabaseService.getAdminClient();
 
     try {
@@ -77,6 +74,7 @@ export class TokensService {
           amount: amount,
           status: 'pending' as const,
           payment_reference: `purchase_${Date.now()}_${userId}`,
+          payment_method: paymentMethod,
         })
         .select()
         .single();

@@ -29,7 +29,11 @@ export class AuthController {
 
   @Public()
   @UseGuards(RateLimitGuard)
-  @RateLimit({ windowMs: 15 * 60 * 1000, max: 5, message: 'Too many registration attempts. Please try again in 15 minutes.' })
+  @RateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 5,
+    message: 'Too many registration attempts. Please try again in 15 minutes.',
+  })
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
   async register(
@@ -49,7 +53,11 @@ export class AuthController {
 
   @Public()
   @UseGuards(RateLimitGuard)
-  @RateLimit({ windowMs: 15 * 60 * 1000, max: 10, message: 'Too many login attempts. Please try again in 15 minutes.' })
+  @RateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    message: 'Too many login attempts. Please try again in 15 minutes.',
+  })
   @Post('login')
   @HttpCode(HttpStatus.OK)
   async login(
@@ -70,10 +78,12 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @Post('logout')
   @HttpCode(HttpStatus.OK)
-  async logout(@GetUser() user: User): Promise<ApiResponse<{ success: boolean }>> {
+  async logout(
+    @GetUser() user: User,
+  ): Promise<ApiResponse<{ success: boolean }>> {
     try {
       await this.authService.logout(user.id);
-      
+
       return {
         success: true,
         data: { success: true },
@@ -153,7 +163,7 @@ export class AuthController {
   async getFreshProfile(@GetUser() user: User): Promise<ApiResponse<User>> {
     // Fetch fresh user data from database instead of using cached JWT data
     const freshUser = await this.authService.getUserById(user.id);
-    
+
     if (!freshUser) {
       return {
         success: false,
@@ -173,7 +183,7 @@ export class AuthController {
   async getGameStats(@GetUser() user: User): Promise<ApiResponse<any>> {
     try {
       const stats = await this.authService.getGameStats(user.id);
-      
+
       return {
         success: true,
         data: stats,

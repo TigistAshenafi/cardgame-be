@@ -13,7 +13,7 @@ export class AuthService {
     private readonly userService: UserService,
     private readonly deviceRecognitionService: DeviceRecognitionService,
     private readonly cloudflareService: CloudflareService,
-  ) { }
+  ) {}
 
   async register(
     registerDto: RegisterDto,
@@ -75,7 +75,8 @@ export class AuthService {
 
           return {
             success: false,
-            error: 'Registration blocked due to security concerns. Please contact support if you believe this is an error.',
+            error:
+              'Registration blocked due to security concerns. Please contact support if you believe this is an error.',
           };
         }
 

@@ -1,15 +1,24 @@
-import { IsNumber, IsPositive, IsObject, IsEnum } from 'class-validator';
+import { IsNumber, IsPositive, IsObject, ValidateNested, IsIn } from 'class-validator';
+import { Type } from 'class-transformer';
+
+class PaymentMethodDto {
+  @IsIn(['bank_transfer', 'digital_wallet'], {
+    message: 'Payment method must be either bank_transfer or digital_wallet'
+  })
+  type: 'bank_transfer' | 'digital_wallet';
+
+  @IsObject()
+  details: Record<string, any>;
+}
 
 export class PurchaseTokensDto {
   @IsNumber()
   @IsPositive()
   amount: number;
 
-  @IsObject()
-  paymentMethod: {
-    type: 'card' | 'bank_transfer' | 'digital_wallet';
-    details: Record<string, any>;
-  };
+  @ValidateNested()
+  @Type(() => PaymentMethodDto)
+  paymentMethod: PaymentMethodDto;
 }
 
 export class PurchaseResponseDto {

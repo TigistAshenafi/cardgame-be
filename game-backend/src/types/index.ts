@@ -156,7 +156,7 @@ export interface ChallengeToken {
 
 // Payment types
 export interface PaymentMethod {
-  type: 'card' | 'bank_transfer' | 'digital_wallet';
+  type: 'bank_transfer' | 'digital_wallet';
   details: any;
 }
 

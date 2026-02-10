@@ -1,12 +1,4 @@
-import {
-  IsString,
-  IsNotEmpty,
-  IsEnum,
-  IsOptional,
-  MaxLength,
-  IsUUID,
-} from 'class-validator';
-import { IsSafeInput } from '../../../common/decorators/safe-input.decorator';
+import { IsEnum, IsString, IsOptional, IsUUID } from 'class-validator';
 
 export enum DocumentType {
   GOVERNMENT_ID = 'government_id',
@@ -20,30 +12,37 @@ export enum KycStatus {
   REJECTED = 'rejected',
 }
 
-export class UploadDocumentDto {
-  @IsEnum(DocumentType, {
-    message: 'Document type must be government_id, passport, or drivers_license',
-  })
-  @IsNotEmpty()
+export class UploadKycDocumentDto {
+  @IsEnum(DocumentType)
   documentType: DocumentType;
 }
 
-export class UpdateDocumentStatusDto {
-  @IsEnum(KycStatus, {
-    message: 'Status must be pending, approved, or rejected',
-  })
-  @IsNotEmpty()
+export class UpdateKycStatusDto {
+  @IsEnum(KycStatus)
   status: KycStatus;
 
-  @IsString()
   @IsOptional()
-  @MaxLength(500)
-  @IsSafeInput()
-  reviewNotes?: string;
+  @IsString()
+  rejectionReason?: string;
+
+  @IsString()
+  reviewedBy: string;
 }
 
-export class DocumentIdDto {
-  @IsUUID(4, { message: 'Document ID must be a valid UUID' })
-  @IsNotEmpty()
-  documentId: string;
+export class KycDocumentResponseDto {
+  id: string;
+  userId: string;
+  documentType: string;
+  documentUrl: string;
+  status: string;
+  rejectionReason?: string;
+  uploadedAt: Date;
+  reviewedAt?: Date;
+  reviewedBy?: string;
+}
+
+export class KycStatusResponseDto {
+  status: string;
+  isCompleted: boolean;
+  documents?: KycDocumentResponseDto[];
 }
