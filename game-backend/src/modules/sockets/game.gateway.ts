@@ -400,8 +400,14 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.logger.log(`[completeMatch] Is Tie: ${result.isTie}`);
     this.logger.log(`[completeMatch] Stake per player: ${match.stakeAmount}`);
     
+    // Broadcast match completion BEFORE storing to ensure clients get the update
+    this.broadcastMatchComplete(matchId, match, result.winnerId);
+    
     // Update match in storage
     await this.gameService.storeMatch(match);
+    
+    // Broadcast again after storage to ensure synchronization
+    this.broadcastMatchComplete(matchId, match, result.winnerId);
     
     // Process payout based on result
     if (result.isTie) {
@@ -453,8 +459,15 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
       this.logger.warn(`[completeMatch] No winner ID and not a tie - unexpected state`);
     }
     
-    // Broadcast match complete
+    // Final broadcast to ensure all clients are synchronized
     this.broadcastMatchComplete(matchId, match, result.winnerId);
+    
+    // Also broadcast a game state sync event
+    this.broadcastToMatch(matchId, 'gameStateSynchronization', {
+      match,
+      timestamp: new Date(),
+      syncReason: 'match_complete',
+    });
     
     this.logger.log(`[completeMatch] Match ${matchId} completed, winner: ${result.winnerId || 'TIE'}`);
     this.logger.log(`[completeMatch] ========================================`);
