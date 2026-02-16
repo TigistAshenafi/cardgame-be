@@ -302,7 +302,8 @@ export class GameService {
   }
 
   /**
-   * Initializes empty rounds for the game
+   * Initializes rounds with prize values from the prize deck
+   * Implements Prize Deck rule: Each round has different point values
    */
   private initializeRounds(): GameRound[] {
     const rounds: GameRound[] = [];
@@ -314,6 +315,8 @@ export class GameService {
         player2Card: undefined,
         winnerId: undefined,
         completed: false,
+        prizeValue: GAME_CONSTANTS.PRIZE_DECK[i - 1], // Assign prize from deck
+        isTie: false,
       });
     }
 
@@ -428,7 +431,8 @@ export class GameService {
   /**
    * Reveals both players' cards and determines round winner
    * Requirements: 5.3 - Reveal both cards simultaneously
-   * Requirements: 5.4 - Award 1 point to player with higher card
+   * Requirements: 5.4 - Award points based on prize deck
+   * Implements: Assassin rule (1 beats 5), Prize deck, Tie penalty (burn mechanic)
    */
   private revealCards(gameState: GameState): {
     success: boolean;
@@ -457,17 +461,32 @@ export class GameService {
       player2.selectedCard,
     );
 
-    if (roundResult.winnerId) {
+    // Handle tie - burn mechanic
+    if (!roundResult.winnerId) {
+      currentRound.isTie = true;
+      currentRound.winnerId = undefined;
+      
+      // Double the next round's prize value if there is a next round
+      if (gameState.currentRound < GAME_CONSTANTS.MAX_ROUNDS) {
+        const nextRound = gameState.rounds[gameState.currentRound]; // currentRound is 1-indexed
+        if (nextRound) {
+          nextRound.prizeValue *= 2;
+          console.log(`[revealCards] Tie! Next round prize doubled to ${nextRound.prizeValue}`);
+        }
+      }
+    } else {
+      // Award prize points to winner
       currentRound.winnerId = roundResult.winnerId;
       const winner = gameState.players.find(
         (p) => p.id === roundResult.winnerId,
       );
       if (winner) {
-        winner.score += 1;
+        winner.score += currentRound.prizeValue;
+        console.log(`[revealCards] Player ${winner.username} wins ${currentRound.prizeValue} points`);
       }
     }
 
-    // Remove used cards from players' hands
+    // Remove used cards from players' hands (burn mechanic on tie)
     this.removeUsedCards(gameState, player1.selectedCard, player2.selectedCard);
 
     // Mark round as completed
@@ -493,7 +512,9 @@ export class GameService {
   }
 
   /**
-   * Calculates round winner with game state context
+   * Calculates the winner of a round based on card values
+   * Implements Assassin Rule: Card 1 beats Card 5
+   * Requirements: 5.4 - Player with higher numbered card gets points (with exceptions)
    */
   calculateRoundWinnerWithContext(
     gameState: GameState,
@@ -502,12 +523,24 @@ export class GameService {
   ): { winnerId?: string } {
     const [player1, player2] = gameState.players;
 
+    // Assassin Rule: 1 beats 5
+    if (player1Card === GAME_CONSTANTS.ASSASSIN_CARD && player2Card === GAME_CONSTANTS.ASSASSIN_TARGET) {
+      console.log(`[calculateRoundWinner] Assassin rule! Player 1's card ${player1Card} beats Player 2's card ${player2Card}`);
+      return { winnerId: player1.id };
+    }
+    if (player2Card === GAME_CONSTANTS.ASSASSIN_CARD && player1Card === GAME_CONSTANTS.ASSASSIN_TARGET) {
+      console.log(`[calculateRoundWinner] Assassin rule! Player 2's card ${player2Card} beats Player 1's card ${player1Card}`);
+      return { winnerId: player2.id };
+    }
+
+    // Standard comparison: higher card wins
     if (player1Card > player2Card) {
       return { winnerId: player1.id };
     } else if (player2Card > player1Card) {
       return { winnerId: player2.id };
     } else {
-      // Tie - no winner
+      // Tie - no winner (cards will be burned)
+      console.log(`[calculateRoundWinner] Tie! Both players played ${player1Card}`);
       return { winnerId: undefined };
     }
   }

@@ -570,6 +570,8 @@ export class MatchmakingService {
       player2Card: undefined,
       winnerId: undefined,
       completed: false,
+      prizeValue: GAME_CONSTANTS.PRIZE_DECK[i],
+      isTie: false,
     }));
   }
 
