@@ -64,6 +64,8 @@ export interface GameRound {
   player2Card?: number;
   winnerId?: string;
   completed: boolean;
+  prizeValue: number; // Points awarded to winner of this round
+  isTie?: boolean; // Track if round ended in a tie
 }
 
 export interface DisconnectionTimer {
@@ -253,4 +255,7 @@ export const GAME_CONSTANTS = {
   DEFAULT_COMMISSION_RATE: 0.05, // 5%
   MIN_STAKE_AMOUNT: 1,
   MAX_STAKE_AMOUNT: 1000,
+  PRIZE_DECK: [2, 3, 3, 4, 5] as const, // Points for rounds 1-5
+  ASSASSIN_CARD: 1, // Card 1 beats card 5 (Assassin rule)
+  ASSASSIN_TARGET: 5, // Card 5 is beaten by card 1
 } as const;
