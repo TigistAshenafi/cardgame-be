@@ -323,8 +323,8 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.logger.log(`[processRound] Match ${matchId} - Revealing cards: P1=${currentRound.player1Card}, P2=${currentRound.player2Card}`);
     this.broadcastCardsRevealed(matchId, currentRound);
 
-    // Wait 3 seconds to show the revealed cards
-    await new Promise(resolve => setTimeout(resolve, 3000));
+    // Wait 1.5 seconds to show the revealed cards
+    await new Promise(resolve => setTimeout(resolve, 1500));
 
     // Refresh match state in case it was updated
     match = await this.gameService.getMatch(matchId);
@@ -348,8 +348,8 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
       this.logger.log(`[processRound] Game is complete, processing match completion...`);
       await this.completeMatch(matchId, match);
     } else {
-      // Wait 3 seconds before starting next round
-      await new Promise(resolve => setTimeout(resolve, 3000));
+      // Wait 2 seconds before starting next round
+      await new Promise(resolve => setTimeout(resolve, 2000));
       
       // Advance to next round
       this.logger.log(`[processRound] Match ${matchId} - Advancing from round ${match.gameState.currentRound}...`);
@@ -386,8 +386,8 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
    * Complete a match and process payout
    */
   private async completeMatch(matchId: string, match: Match): Promise<void> {
-    // Wait 2 seconds before showing final results
-    await new Promise(resolve => setTimeout(resolve, 2000));
+    // Wait 1 second before showing final results
+    await new Promise(resolve => setTimeout(resolve, 1000));
     
     const result = this.gameService.determineGameWinner(match.gameState);
     match.winnerId = result.winnerId;
