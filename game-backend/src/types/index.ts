@@ -244,7 +244,8 @@ export interface GameConfig {
   maxRounds: number;
   cardRange: [number, number]; // [min, max] card values
   reconnectionTimeoutMs: number;
-  commissionRate: number; // percentage
+  commissionRate: number; // percentage for game matches
+  withdrawalCommissionRate: number; // percentage for withdrawals
 }
 
 // Constants
@@ -252,7 +253,8 @@ export const GAME_CONSTANTS = {
   MAX_ROUNDS: 5,
   CARD_RANGE: [1, 5] as [number, number],
   RECONNECTION_TIMEOUT_MS: 3 * 60 * 1000, // 3 minutes
-  DEFAULT_COMMISSION_RATE: 0.05, // 5%
+  DEFAULT_COMMISSION_RATE: 0.10, // 10% game commission
+  WITHDRAWAL_COMMISSION_RATE: 0.05, // 5% withdrawal commission
   MIN_STAKE_AMOUNT: 1,
   MAX_STAKE_AMOUNT: 1000,
   PRIZE_DECK: [2, 3, 3, 4, 5] as const, // Points for rounds 1-5
