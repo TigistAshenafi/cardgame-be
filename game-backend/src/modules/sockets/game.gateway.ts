@@ -317,6 +317,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     // Change phase to revealing_cards and broadcast
     match.gameState.gamePhase = 'revealing_cards';
     await this.gameService.storeMatch(match);
+    this.logger.log(`[processRound] Match ${matchId} - Phase changed to revealing_cards, broadcasting...`);
     this.broadcastGameStateUpdate(matchId, match);
     
     // Broadcast cards revealed
@@ -336,6 +337,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     // Change phase to round_complete and broadcast
     match.gameState.gamePhase = 'round_complete';
     await this.gameService.storeMatch(match);
+    this.logger.log(`[processRound] Match ${matchId} - Phase changed to round_complete, broadcasting...`);
     this.broadcastGameStateUpdate(matchId, match);
 
     // Broadcast round complete
@@ -345,7 +347,13 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
     // Check if game is complete
     if (this.gameService.isGameComplete(match.gameState)) {
-      this.logger.log(`[processRound] Game is complete, processing match completion...`);
+      this.logger.log(`[processRound] Game is complete after round ${match.gameState.currentRound}`);
+      
+      // Wait 3 seconds to show the final round results before showing match completion
+      this.logger.log(`[processRound] Waiting 3 seconds to display final round results...`);
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      
+      this.logger.log(`[processRound] Now processing match completion...`);
       await this.completeMatch(matchId, match);
     } else {
       // Wait 2 seconds before starting next round
@@ -400,13 +408,14 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.logger.log(`[completeMatch] Is Tie: ${result.isTie}`);
     this.logger.log(`[completeMatch] Stake per player: ${match.stakeAmount}`);
     
-    // Broadcast match completion BEFORE storing to ensure clients get the update
-    this.broadcastMatchComplete(matchId, match, result.winnerId);
-    
-    // Update match in storage
+    // Update match in storage first
     await this.gameService.storeMatch(match);
     
-    // Broadcast again after storage to ensure synchronization
+    // Broadcast match state update to trigger UI refresh
+    this.logger.log(`[completeMatch] Broadcasting match_complete phase to all players...`);
+    this.broadcastGameStateUpdate(matchId, match);
+    
+    // Broadcast match completion event
     this.broadcastMatchComplete(matchId, match, result.winnerId);
     
     // Process payout based on result
@@ -459,15 +468,8 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
       this.logger.warn(`[completeMatch] No winner ID and not a tie - unexpected state`);
     }
     
-    // Final broadcast to ensure all clients are synchronized
-    this.broadcastMatchComplete(matchId, match, result.winnerId);
-    
-    // Also broadcast a game state sync event
-    this.broadcastToMatch(matchId, 'gameStateSynchronization', {
-      match,
-      timestamp: new Date(),
-      syncReason: 'match_complete',
-    });
+    // Final broadcast to ensure all clients see the match_complete phase
+    this.broadcastGameStateUpdate(matchId, match);
     
     this.logger.log(`[completeMatch] Match ${matchId} completed, winner: ${result.winnerId || 'TIE'}`);
     this.logger.log(`[completeMatch] ========================================`);
