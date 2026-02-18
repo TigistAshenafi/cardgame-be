@@ -6,7 +6,12 @@ import {
 } from '@nestjs/common';
 import { SupabaseService } from '../../database/supabase.service';
 import { KycService } from '../kyc/kyc.service';
-import { PaymentMethod, WithdrawalRequest, User } from '../../types';
+import {
+  PaymentMethod,
+  WithdrawalRequest,
+  User,
+  GAME_CONSTANTS,
+} from '../../types';
 
 export interface WithdrawalProcessingDto {
   userId: string;
@@ -278,8 +283,8 @@ export class WithdrawalService {
       throw new BadRequestException('Amount must be a positive finite number');
     }
 
-    // Example fee structure - 2% processing fee with minimum $1
-    const feePercentage = 0.02; // 2%
+    // Example fee structure - 5% processing fee with minimum $1
+    const feePercentage = GAME_CONSTANTS.WITHDRAWAL_COMMISSION_RATE; // 5% withdrawal commission
     const minimumFee = 1.0; // $1 minimum
 
     const calculatedFee = amount * feePercentage;
