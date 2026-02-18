@@ -245,7 +245,6 @@ export interface GameConfig {
   cardRange: [number, number]; // [min, max] card values
   reconnectionTimeoutMs: number;
   commissionRate: number; // percentage for game matches
-  withdrawalCommissionRate: number; // percentage for withdrawals
 }
 
 // Constants
