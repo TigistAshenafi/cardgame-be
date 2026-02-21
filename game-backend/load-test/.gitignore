@@ -1,0 +1,19 @@
+# Environment variables
+.env
+
+# Test results
+results/
+*.json
+*.csv
+*.html
+
+# k6 binary (if built with xk6)
+k6
+k6.exe
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
