@@ -31,7 +31,7 @@ export class AuthController {
   @UseGuards(RateLimitGuard)
   @RateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 5,
+    max: 1000, // Increased for load testing - TODO: revert to 5 for production
     message: 'Too many registration attempts. Please try again in 15 minutes.',
   })
   @Post('register')
