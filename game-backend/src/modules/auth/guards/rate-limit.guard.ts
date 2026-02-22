@@ -29,6 +29,9 @@ export class RateLimitGuard implements CanActivate {
     const key = this.getKey(request);
     const now = Date.now();
 
+    // Get effective max based on environment (runtime check)
+    const effectiveMax = this.getEffectiveMax(rateLimitOptions.max);
+
     const requestData = this.requests.get(key);
 
     if (!requestData || now > requestData.resetTime) {
@@ -40,7 +43,7 @@ export class RateLimitGuard implements CanActivate {
       return true;
     }
 
-    if (requestData.count >= rateLimitOptions.max) {
+    if (requestData.count >= effectiveMax) {
       throw new HttpException(
         rateLimitOptions.message || 'Too many requests',
         HttpStatus.TOO_MANY_REQUESTS,
@@ -49,6 +52,18 @@ export class RateLimitGuard implements CanActivate {
 
     requestData.count++;
     return true;
+  }
+
+  /**
+   * Get effective max requests based on environment
+   * In load-test mode, multiply by 1000x for testing
+   */
+  private getEffectiveMax(baseMax: number): number {
+    const nodeEnv = process.env.NODE_ENV;
+    if (nodeEnv === 'load-test') {
+      return baseMax * 1000;
+    }
+    return baseMax;
   }
 
   private getKey(request: Request): string {
