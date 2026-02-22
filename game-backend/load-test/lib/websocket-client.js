@@ -49,9 +49,14 @@ export function login(baseUrl, phoneNumber, password, deviceFingerprint = null) 
 
   if (success) {
     try {
-      const data = JSON.parse(response.body);
-      // Handle different possible response structures
-      return data.access_token || data.accessToken || data.token;
+      const body = JSON.parse(response.body);
+      // Response structure: { success, data: { success, user, token }, message }
+      if (body.success && body.data) {
+        return body.data.token;
+      }
+      console.error(`Login response missing token: ${JSON.stringify(body)}`);
+      loginFailures.add(1);
+      return null;
     } catch (e) {
       console.error(`Failed to parse login response: ${e}`);
       loginFailures.add(1);
@@ -132,8 +137,13 @@ export function register(baseUrl, username, phoneNumber, password, deviceFingerp
 
   if (success) {
     try {
-      const data = JSON.parse(response.body);
-      return data.access_token || data.accessToken || data.token;
+      const body = JSON.parse(response.body);
+      // Response structure: { success, data: { success, user, token }, message }
+      if (body.success && body.data) {
+        return body.data.token;
+      }
+      console.error(`Registration response missing token: ${JSON.stringify(body)}`);
+      return null;
     } catch (e) {
       console.error(`Failed to parse registration response: ${e}`);
       return null;
