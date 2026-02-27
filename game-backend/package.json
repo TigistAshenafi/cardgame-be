@@ -24,7 +24,12 @@
     "perf:test:stress": "k6 run performance-tests/registration-stress.js",
     "perf:test:login": "k6 run performance-tests/login.js",
     "perf:test:login:setup": "k6 run performance-tests/setup-login-test-users.js",
-    "perf:report": "k6 run --out json=performance-tests/results.json performance-tests/registration.js"
+    "perf:report": "k6 run --out json=performance-tests/results.json performance-tests/registration.js",
+    "perf:prod:health": "k6 run performance-tests/health-check.js",
+    "perf:prod:light": "k6 run performance-tests/production-light.js",
+    "perf:prod:conservative": "k6 run performance-tests/production-conservative.js",
+    "perf:prod:full": "k6 run performance-tests/run-production-tests.js",
+    "perf:local": "k6 run performance-tests/local-realistic.js"
   },
   "dependencies": {
     "@nestjs/cache-manager": "^3.1.0",

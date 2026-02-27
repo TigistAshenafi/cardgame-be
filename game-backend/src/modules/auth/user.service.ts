@@ -59,8 +59,8 @@ export class UserService {
     }
 
     // Hash the password for storage
-    // Production: 5 rounds (balanced), Load-test: 1 round (fast testing only)
-    const saltRounds = process.env.NODE_ENV === 'load-test' ? 1 : 5;
+    // Production: 4 rounds (optimized for free-tier), Load-test: 1 round (fast testing only)
+    const saltRounds = process.env.NODE_ENV === 'load-test' ? 1 : 4;
     const hashedPassword = await bcrypt.hash(password, saltRounds);
 
     // Generate a unique user ID

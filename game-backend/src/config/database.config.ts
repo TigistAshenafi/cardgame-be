@@ -24,5 +24,28 @@ export default registerAs('database', () => {
     supabaseAnonKey,
     supabaseServiceKey,
     jwtSecret: process.env.JWT_SECRET || 'your-jwt-secret-key',
+    
+    // Connection pool configuration
+    pool: {
+      maxConnections: parseInt(process.env.DB_MAX_CONNECTIONS || '20', 10),
+      minConnections: parseInt(process.env.DB_MIN_CONNECTIONS || '5', 10),
+      connectionTimeout: parseInt(process.env.DB_CONNECTION_TIMEOUT || '10000', 10),
+      idleTimeout: parseInt(process.env.DB_IDLE_TIMEOUT || '30000', 10),
+      queryTimeout: parseInt(process.env.DB_QUERY_TIMEOUT || '15000', 10),
+    },
+    
+    // Retry configuration
+    retry: {
+      maxRetries: parseInt(process.env.DB_RETRY_MAX || '3', 10),
+      retryTimeout: parseInt(process.env.DB_RETRY_TIMEOUT || '5000', 10),
+      backoff: process.env.DB_RETRY_BACKOFF || 'exponential',
+    },
+    
+    // Health check configuration
+    healthCheck: {
+      enabled: process.env.DB_HEALTH_CHECK_ENABLED === 'true',
+      interval: parseInt(process.env.DB_HEALTH_CHECK_INTERVAL || '30000', 10),
+      timeout: parseInt(process.env.DB_HEALTH_CHECK_TIMEOUT || '5000', 10),
+    },
   };
 });
