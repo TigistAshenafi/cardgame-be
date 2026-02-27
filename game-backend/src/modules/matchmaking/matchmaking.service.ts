@@ -490,6 +490,30 @@ export class MatchmakingService {
         throw new InternalServerErrorException('Player details not found');
       }
 
+      // Get the match to retrieve stake_amount
+      const matchResponse = await client
+        .from('matches')
+        .select('stake_amount')
+        .eq('id', matchId)
+        .single();
+
+      const typedMatchResponse = matchResponse as {
+        data: unknown;
+        error: unknown;
+      };
+      const { data: matchData, error: matchError } = typedMatchResponse;
+
+      if (matchError || !matchData) {
+        throw new InternalServerErrorException('Failed to fetch match details');
+      }
+
+      const match = matchData as { stake_amount: number };
+
+      // Calculate total pot and commission (both players' stakes)
+      const totalPot = match.stake_amount * 2;
+      const commissionAmount =
+        this.tokensService.calculateCommission(totalPot);
+
       // Initialize game state with both players
       const gameState: GameState = {
         matchId: matchId,
@@ -500,6 +524,7 @@ export class MatchmakingService {
             cards: this.dealCards(),
             score: 0,
             connected: true,
+            acknowledgedRules: false,
           },
           {
             id: opponentId,
@@ -507,19 +532,23 @@ export class MatchmakingService {
             cards: this.dealCards(),
             score: 0,
             connected: true,
+            acknowledgedRules: false,
           },
         ],
         currentRound: 1,
         gamePhase: 'card_selection',
         rounds: this.initializeRounds(),
+        rulesAcknowledged: [], // No timer starts until both players acknowledge rules
       };
 
-      // Update match with opponent and active status, and initialize game
+      // Update match with opponent, active status, total pot, corrected commission, and initialize game
       const updateResponse = await client
         .from('matches')
         .update({
           opponent_id: opponentId,
           status: 'active',
+          stake_amount: totalPot,
+          commission_amount: commissionAmount,
           game_state: gameState,
         })
         .eq('id', matchId)

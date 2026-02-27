@@ -47,6 +47,7 @@ export interface GameState {
   rounds: GameRound[];
   disconnectionTimer?: DisconnectionTimer;
   roundStartTime?: Date; // Timestamp when current round started (for synchronized timer)
+  rulesAcknowledged?: string[]; // Array of player IDs who have acknowledged the rules
 }
 
 export interface Player {
@@ -56,6 +57,7 @@ export interface Player {
   score: number;
   connected: boolean;
   selectedCard?: number;
+  acknowledgedRules?: boolean; // Track if player has seen and acknowledged rules
 }
 
 export interface GameRound {
@@ -216,6 +218,7 @@ export interface ClientToServerEvents {
   joinMatch: (matchId: string) => void;
   leaveMatch: (matchId: string) => void;
   selectCard: (data: { matchId: string; cardId: number }) => void;
+  acknowledgeRules: (matchId: string) => void;
   reconnect: (matchId: string) => void;
   ping: () => void;
   pong: () => void;

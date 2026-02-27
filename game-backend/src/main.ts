@@ -5,12 +5,18 @@ import { MatchmakingService } from './modules/matchmaking/matchmaking.service';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
-  // Configure CORS - Allow multiple origins
-  const allowedOrigins = [
-    'http://localhost:3000',
-    'https://card-game-platform.pages.dev',
-    /\.pages\.dev$/, // Allow all Cloudflare Pages preview deployments
-  ];
+  // Configure CORS - Use environment variable for production
+  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+  const nodeEnv = process.env.NODE_ENV || 'development';
+  
+  const allowedOrigins = 
+    nodeEnv === 'production' 
+      ? [frontendUrl] // Production: only allow configured frontend URL
+      : [ // Development: allow localhost and preview deployments
+          'http://localhost:3000',
+          'https://card-game-platform.pages.dev',
+          /\.pages\.dev$/, // Allow all Cloudflare Pages preview deployments
+        ];
 
   app.enableCors({
     origin: (origin, callback) => {
@@ -29,7 +35,7 @@ async function bootstrap() {
         callback(null, true);
       } else {
         console.warn(`CORS blocked origin: ${origin}`);
-        callback(null, true); // Allow all origins for now during development
+        callback(new Error('Not allowed by CORS'), false);
       }
     },
     credentials: true,
@@ -40,6 +46,8 @@ async function bootstrap() {
   const port = process.env.PORT || 3001;
   await app.listen(port, '0.0.0.0');
   console.log(`Application is running on port: ${port}`);
+  console.log(`Environment: ${nodeEnv}`);
+  console.log(`CORS allowed origins:`, allowedOrigins);
 
   // Set up periodic cleanup of expired matches (every 5 minutes)
   const matchmakingService = app.get(MatchmakingService);

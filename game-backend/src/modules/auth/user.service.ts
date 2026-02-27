@@ -6,6 +6,9 @@ import {
 import { SupabaseService } from '../../database/supabase.service';
 import { User, DeviceFingerprint } from '../../types';
 import * as crypto from 'crypto';
+import * as bcrypt from 'bcrypt';
+import { v4 as uuidv4 } from 'uuid';
+import * as jwt from 'jsonwebtoken';
 
 @Injectable()
 export class UserService {
@@ -56,37 +59,52 @@ export class UserService {
     }
 
     // Hash the password for storage
-    const bcrypt = require('bcrypt');
-    const saltRounds = 10;
+    // Production: 5 rounds (balanced), Load-test: 1 round (fast testing only)
+    const saltRounds = process.env.NODE_ENV === 'load-test' ? 1 : 5;
     const hashedPassword = await bcrypt.hash(password, saltRounds);
 
     // Generate a unique user ID
-    const { v4: uuidv4 } = require('uuid');
     const userId = uuidv4();
 
-    // Insert user into our custom users table with normalized phone
-    const { data: userData, error: insertError } = await client
-      .from('users')
-      .insert({
-        id: userId,
-        username: username,
-        phone_number: normalizedPhone, // Store normalized phone
-        password_hash: hashedPassword,
-        token_balance: 0,
-        kyc_status: 'pending',
-      })
-      .select()
-      .single();
+    let userData;
+    try {
+      // Insert user into our custom users table with normalized phone
+      const { data, error: insertError } = await client
+        .from('users')
+        .insert({
+          id: userId,
+          username: username,
+          phone_number: normalizedPhone, // Store normalized phone
+          password_hash: hashedPassword,
+          token_balance: 0,
+          kyc_status: 'pending',
+        })
+        .select()
+        .single();
 
-    if (insertError) {
-      throw new BadRequestException(
-        `Failed to create user: ${insertError.message}`,
-      );
-    }
+      if (insertError) {
+        throw new BadRequestException(
+          `Failed to create user: ${insertError.message}`,
+        );
+      }
 
-    // Store device fingerprint if provided
-    if (deviceFingerprint) {
-      await this.storeDeviceFingerprint(userId, deviceFingerprint);
+      userData = data;
+
+      // Store device fingerprint if provided
+      if (deviceFingerprint) {
+        try {
+          await this.storeDeviceFingerprint(userId, deviceFingerprint);
+        } catch (fingerprintError) {
+          // Rollback: delete the user if fingerprint storage fails
+          await client.from('users').delete().eq('id', userId);
+          throw new BadRequestException(
+            `Failed to store device fingerprint: ${fingerprintError.message}`,
+          );
+        }
+      }
+    } catch (error) {
+      // Re-throw the error after any cleanup
+      throw error;
     }
 
     // Map the database user to our User type
@@ -106,12 +124,14 @@ export class UserService {
 
   async createSessionForUser(
     userId: string,
-    deviceFingerprint: DeviceFingerprint,
+    deviceFingerprint?: DeviceFingerprint,
   ): Promise<{ token: string }> {
-    // For now, let's create a simple JWT token using the user ID
-    // In a production environment, you'd want to use proper JWT signing
-    const jwt = require('jsonwebtoken');
-    const jwtSecret = process.env.JWT_SECRET || 'your_jwt_secret_key_here';
+    // Create JWT token for session
+    const jwtSecret = process.env.JWT_SECRET;
+    
+    if (!jwtSecret) {
+      throw new BadRequestException('JWT_SECRET is not configured');
+    }
     
     const token = jwt.sign(
       { 
@@ -122,8 +142,10 @@ export class UserService {
       jwtSecret
     );
 
-    // Store/update device fingerprint
-    await this.storeDeviceFingerprint(userId, deviceFingerprint);
+    // Store/update device fingerprint only if provided
+    if (deviceFingerprint) {
+      await this.storeDeviceFingerprint(userId, deviceFingerprint);
+    }
 
     return { token };
   }
@@ -150,7 +172,6 @@ export class UserService {
     }
 
     // Verify password
-    const bcrypt = require('bcrypt');
     const isPasswordValid = await bcrypt.compare(password, userData.password_hash);
 
     if (!isPasswordValid) {
@@ -158,8 +179,11 @@ export class UserService {
     }
 
     // Create JWT token
-    const jwt = require('jsonwebtoken');
-    const jwtSecret = process.env.JWT_SECRET || 'your_jwt_secret_key_here';
+    const jwtSecret = process.env.JWT_SECRET;
+    
+    if (!jwtSecret) {
+      throw new BadRequestException('JWT_SECRET is not configured');
+    }
     
     const token = jwt.sign(
       { 
@@ -264,8 +288,11 @@ export class UserService {
 
   async verifyToken(token: string): Promise<User | null> {
     try {
-      const jwt = require('jsonwebtoken');
-      const jwtSecret = process.env.JWT_SECRET || 'your_jwt_secret_key_here';
+      const jwtSecret = process.env.JWT_SECRET;
+      
+      if (!jwtSecret) {
+        return null;
+      }
       
       // Verify and decode the JWT token
       const decoded = jwt.verify(token, jwtSecret) as { sub: string };

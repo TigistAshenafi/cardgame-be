@@ -17,7 +17,14 @@
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-    "test:e2e": "jest --config ./test/jest-e2e.json"
+    "test:e2e": "jest --config ./test/jest-e2e.json",
+    "perf:check": "k6 run performance-tests/test-connection.js",
+    "perf:test": "k6 run performance-tests/registration.js",
+    "perf:test:spike": "k6 run performance-tests/registration-spike.js",
+    "perf:test:stress": "k6 run performance-tests/registration-stress.js",
+    "perf:test:login": "k6 run performance-tests/login.js",
+    "perf:test:login:setup": "k6 run performance-tests/setup-login-test-users.js",
+    "perf:report": "k6 run --out json=performance-tests/results.json performance-tests/registration.js"
   },
   "dependencies": {
     "@nestjs/cache-manager": "^3.1.0",

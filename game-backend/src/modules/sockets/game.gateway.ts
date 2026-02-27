@@ -235,6 +235,69 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   /**
+   * Handles rules acknowledgment from players
+   */
+  @SubscribeMessage('acknowledgeRules')
+  async handleAcknowledgeRules(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() matchId: string,
+  ): Promise<void> {
+    const socketData = client.data as
+      | { userId?: string; username?: string }
+      | undefined;
+    const userId = socketData?.userId;
+    const username = socketData?.username;
+
+    if (!userId || !username) {
+      this.logger.error('User not authenticated for acknowledgeRules');
+      return;
+    }
+
+    this.logger.log(`[acknowledgeRules] Player ${username} acknowledged rules in match ${matchId}`);
+
+    const match = await this.gameService.getMatch(matchId);
+    if (!match) {
+      this.logger.error(`Match ${matchId} not found`);
+      return;
+    }
+
+    // Initialize rulesAcknowledged array if it doesn't exist
+    if (!match.gameState.rulesAcknowledged) {
+      match.gameState.rulesAcknowledged = [];
+    }
+
+    // Add player to acknowledged list if not already there
+    if (!match.gameState.rulesAcknowledged.includes(userId)) {
+      match.gameState.rulesAcknowledged.push(userId);
+      
+      // Update player's acknowledgedRules flag
+      const player = match.gameState.players.find(p => p.id === userId);
+      if (player) {
+        player.acknowledgedRules = true;
+      }
+
+      await this.gameService.storeMatch(match);
+      this.logger.log(`[acknowledgeRules] Player ${username} added to acknowledged list. Total: ${match.gameState.rulesAcknowledged.length}/2`);
+    }
+
+    // Check if both players have acknowledged
+    if (match.gameState.rulesAcknowledged.length === 2 && 
+        match.gameState.currentRound === 1 && 
+        match.gameState.gamePhase === 'card_selection' &&
+        !match.gameState.roundStartTime) {
+      
+      // Start the timer for round 1
+      match.gameState.roundStartTime = new Date();
+      await this.gameService.storeMatch(match);
+      
+      this.logger.log(`[acknowledgeRules] Both players acknowledged! Starting round 1 timer at ${match.gameState.roundStartTime}`);
+    }
+
+    // Broadcast updated match state
+    this.broadcastGameStateUpdate(matchId, match);
+  }
+
+  /**
    * Handles card selection from players
    */
   @SubscribeMessage('selectCard')
@@ -324,8 +387,8 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.logger.log(`[processRound] Match ${matchId} - Revealing cards: P1=${currentRound.player1Card}, P2=${currentRound.player2Card}`);
     this.broadcastCardsRevealed(matchId, currentRound);
 
-    // Wait 1.5 seconds to show the revealed cards
-    await new Promise(resolve => setTimeout(resolve, 1500));
+    // Wait 800ms to show the revealed cards
+    await new Promise(resolve => setTimeout(resolve, 800));
 
     // Refresh match state in case it was updated
     match = await this.gameService.getMatch(matchId);
@@ -349,15 +412,15 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (this.gameService.isGameComplete(match.gameState)) {
       this.logger.log(`[processRound] Game is complete after round ${match.gameState.currentRound}`);
       
-      // Wait 3 seconds to show the final round results before showing match completion
-      this.logger.log(`[processRound] Waiting 3 seconds to display final round results...`);
-      await new Promise(resolve => setTimeout(resolve, 3000));
+      // Wait 1.5 seconds to show the final round results before showing match completion
+      this.logger.log(`[processRound] Waiting 1.5 seconds to display final round results...`);
+      await new Promise(resolve => setTimeout(resolve, 1500));
       
       this.logger.log(`[processRound] Now processing match completion...`);
       await this.completeMatch(matchId, match);
     } else {
-      // Wait 2 seconds before starting next round
-      await new Promise(resolve => setTimeout(resolve, 2000));
+      // Wait 1 second before starting next round
+      await new Promise(resolve => setTimeout(resolve, 1000));
       
       // Advance to next round
       this.logger.log(`[processRound] Match ${matchId} - Advancing from round ${match.gameState.currentRound}...`);
@@ -406,7 +469,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.logger.log(`[completeMatch] Match ID: ${matchId}`);
     this.logger.log(`[completeMatch] Winner ID: ${result.winnerId || 'TIE'}`);
     this.logger.log(`[completeMatch] Is Tie: ${result.isTie}`);
-    this.logger.log(`[completeMatch] Stake per player: ${match.stakeAmount}`);
+    this.logger.log(`[completeMatch] Total pot: ${match.stakeAmount}`);
     
     // Update match in storage first
     await this.gameService.storeMatch(match);
@@ -422,18 +485,19 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (result.isTie) {
       // Handle tie - refund both players their stakes
       try {
+        const refundPerPlayer = match.stakeAmount / 2; // Each player gets half of total pot
         this.logger.log(`[completeMatch] ========== PROCESSING TIE REFUNDS ==========`);
-        this.logger.log(`[completeMatch] Refunding ${match.stakeAmount} tokens to each player`);
+        this.logger.log(`[completeMatch] Refunding ${refundPerPlayer} tokens to each player`);
         
         const [player1, player2] = match.gameState.players;
         
         // Refund player 1
-        await this.tokensService.refundStake(player1.id, match.stakeAmount, match.id);
-        this.logger.log(`[completeMatch] Refunded ${match.stakeAmount} tokens to player 1: ${player1.id}`);
+        await this.tokensService.refundStake(player1.id, refundPerPlayer, match.id);
+        this.logger.log(`[completeMatch] Refunded ${refundPerPlayer} tokens to player 1: ${player1.id}`);
         
         // Refund player 2
-        await this.tokensService.refundStake(player2.id, match.stakeAmount, match.id);
-        this.logger.log(`[completeMatch] Refunded ${match.stakeAmount} tokens to player 2: ${player2.id}`);
+        await this.tokensService.refundStake(player2.id, refundPerPlayer, match.id);
+        this.logger.log(`[completeMatch] Refunded ${refundPerPlayer} tokens to player 2: ${player2.id}`);
         
         this.logger.log(`[completeMatch] ========== TIE REFUNDS SUCCESSFUL ==========`);
       } catch (error) {
@@ -444,7 +508,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     } else if (match.winnerId) {
       // Handle winner - process normal payout
       try {
-        const totalStake = match.stakeAmount * 2; // Both players' stakes
+        const totalStake = match.stakeAmount; // Already represents total pot (both players' stakes)
         this.logger.log(`[completeMatch] ========== PROCESSING PAYOUT ==========`);
         this.logger.log(`[completeMatch] Total stake: ${totalStake} tokens`);
         this.logger.log(`[completeMatch] Calling tokensService.processMatchConclusion...`);

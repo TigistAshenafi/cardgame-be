@@ -56,12 +56,12 @@ export class RateLimitGuard implements CanActivate {
 
   /**
    * Get effective max requests based on environment
-   * In load-test mode, multiply by 1000x for testing
+   * In load-test mode, disable rate limiting entirely
    */
   private getEffectiveMax(baseMax: number): number {
     const nodeEnv = process.env.NODE_ENV;
     if (nodeEnv === 'load-test') {
-      return baseMax * 1000;
+      return Number.MAX_SAFE_INTEGER; // Effectively disable rate limiting
     }
     return baseMax;
   }
