@@ -83,9 +83,15 @@ export class TokensService {
       const { data: transaction, error: transactionError } = typedResponse;
 
       if (transactionError) {
-        const errorObj = transactionError as { message?: string };
+        const errorObj = transactionError as { message?: string; code?: string };
+        // Provide user-friendly error messages
+        if (errorObj.message?.includes('payment_method')) {
+          throw new InternalServerErrorException(
+            'Unable to process your purchase at this time. Please try again or contact support if the issue persists.',
+          );
+        }
         throw new InternalServerErrorException(
-          `Failed to create transaction: ${errorObj.message || 'Unknown error'}`,
+          'Unable to complete your purchase. Please try again later.',
         );
       }
 
@@ -120,9 +126,8 @@ export class TokensService {
             .from('transactions')
             .update({ status: 'failed' })
             .eq('id', dbTransaction.id);
-          const errorObj = fetchError as { message?: string };
           throw new InternalServerErrorException(
-            `Failed to fetch current balance: ${errorObj.message || 'Unknown error'}`,
+            'Unable to process your purchase. Please try again later.',
           );
         }
 
@@ -142,7 +147,7 @@ export class TokensService {
             .update({ status: 'failed' })
             .eq('id', dbTransaction.id);
           throw new InternalServerErrorException(
-            `Failed to update balance: ${updateError.message}`,
+            'Unable to complete your purchase. Please try again later.',
           );
         }
       }
@@ -161,7 +166,7 @@ export class TokensService {
       if (updateError) {
         const errorObj = updateError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to complete transaction: ${errorObj.message || 'Unknown error'}`,
+          'Unable to finalize your purchase. Please contact support.',
         );
       }
 
@@ -176,7 +181,7 @@ export class TokensService {
         throw error;
       }
       throw new InternalServerErrorException(
-        `Token purchase failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        'Unable to process your token purchase. Please try again or contact support.',
       );
     }
   }
@@ -211,7 +216,7 @@ export class TokensService {
       if (userError) {
         const errorObj = userError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to fetch user balance: ${errorObj.message || 'Unknown error'}`,
+          'Unable to process your request. Please try again later.',
         );
       }
 
@@ -243,7 +248,7 @@ export class TokensService {
       if (transactionError) {
         const errorObj = transactionError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to create transaction: ${errorObj.message || 'Unknown error'}`,
+          'Unable to process your stake. Please try again later.',
         );
       }
 
@@ -268,7 +273,7 @@ export class TokensService {
 
         const errorObj = balanceError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to deduct balance: ${errorObj.message || 'Unknown error'}`,
+          'Insufficient balance or unable to process stake. Please check your balance.',
         );
       }
 
@@ -286,7 +291,7 @@ export class TokensService {
       if (updateError) {
         const errorObj = updateError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to complete transaction: ${errorObj.message || 'Unknown error'}`,
+          'Unable to finalize stake transaction. Please contact support.',
         );
       }
 
@@ -301,7 +306,7 @@ export class TokensService {
         throw error;
       }
       throw new InternalServerErrorException(
-        `Stake deduction failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        'Unable to process stake deduction. Please try again or contact support.',
       );
     }
   }
@@ -355,7 +360,7 @@ export class TokensService {
       if (transactionError) {
         const errorObj = transactionError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to create transaction: ${errorObj.message || 'Unknown error'}`,
+          'Unable to process your winnings. Please contact support.',
         );
       }
 
@@ -381,9 +386,8 @@ export class TokensService {
           .from('transactions')
           .update({ status: 'failed' })
           .eq('id', dbTransaction.id);
-        const errorObj = fetchError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to fetch current balance: ${errorObj.message || 'Unknown error'}`,
+          'Unable to process your winnings. Please contact support.',
         );
       }
 
@@ -405,7 +409,7 @@ export class TokensService {
           .eq('id', dbTransaction.id);
 
         throw new InternalServerErrorException(
-          `Failed to award winnings: ${balanceError.message}`,
+          'Unable to award your winnings. Please contact support.',
         );
       }
 
@@ -419,7 +423,7 @@ export class TokensService {
 
       if (updateError || !completedTransaction) {
         throw new InternalServerErrorException(
-          `Failed to complete transaction: ${updateError?.message || 'No transaction returned'}`,
+          'Unable to finalize winnings transaction. Please contact support.',
         );
       }
 
@@ -434,7 +438,7 @@ export class TokensService {
         throw error;
       }
       throw new InternalServerErrorException(
-        `Winnings award failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        'Unable to process winnings award. Please contact support.',
       );
     }
   }
@@ -474,7 +478,7 @@ export class TokensService {
       if (userError) {
         const errorObj = userError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to fetch user data: ${errorObj.message || 'Unknown error'}`,
+          'Unable to process your request. Please try again later.',
         );
       }
 
@@ -508,7 +512,7 @@ export class TokensService {
       if (withdrawalError) {
         const errorObj = withdrawalError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to create withdrawal request: ${errorObj.message || 'Unknown error'}`,
+          'Unable to process withdrawal request. Please try again later.',
         );
       }
 
@@ -532,7 +536,7 @@ export class TokensService {
         throw error;
       }
       throw new InternalServerErrorException(
-        `Withdrawal initiation failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        'Unable to process withdrawal. Please try again or contact support.',
       );
     }
   }
@@ -558,7 +562,7 @@ export class TokensService {
 
       if (error || !user) {
         throw new InternalServerErrorException(
-          `Failed to fetch balance: ${(error as Error).message}`,
+          'Unable to retrieve your balance. Please try again later.',
         );
       }
 
@@ -570,7 +574,7 @@ export class TokensService {
         throw error;
       }
       throw new InternalServerErrorException(
-        `Balance retrieval failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        'Unable to retrieve your balance. Please try again later.',
       );
     }
   }
@@ -604,7 +608,7 @@ export class TokensService {
       if (error) {
         const errorObj = error as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to fetch transaction history: ${errorObj.message || 'Unknown error'}`,
+          'Unable to retrieve transaction history. Please try again later.',
         );
       }
 
@@ -617,7 +621,7 @@ export class TokensService {
         throw error;
       }
       throw new InternalServerErrorException(
-        `Transaction history retrieval failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        'Unable to retrieve transaction history. Please try again later.',
       );
     }
   }
@@ -682,7 +686,7 @@ export class TokensService {
       if (transactionError) {
         const errorObj = transactionError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to create transaction: ${errorObj.message || 'Unknown error'}`,
+          'Unable to process match conclusion. Please contact support.',
         );
       }
 
@@ -708,9 +712,8 @@ export class TokensService {
           .from('transactions')
           .update({ status: 'failed' })
           .eq('id', dbTransaction.id);
-        const errorObj = fetchError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to fetch current balance: ${errorObj.message || 'Unknown error'}`,
+          'Unable to process match results. Please contact support.',
         );
       }
 
@@ -732,7 +735,7 @@ export class TokensService {
           .eq('id', dbTransaction.id);
 
         throw new InternalServerErrorException(
-          `Failed to award winnings: ${balanceError.message}`,
+          'Unable to award match winnings. Please contact support.',
         );
       }
 
@@ -746,7 +749,7 @@ export class TokensService {
 
       if (updateError || !completedTransaction) {
         throw new InternalServerErrorException(
-          `Failed to complete transaction: ${updateError?.message || 'No transaction returned'}`,
+          'Unable to finalize match results. Please contact support.',
         );
       }
 
@@ -765,7 +768,7 @@ export class TokensService {
         throw error;
       }
       throw new InternalServerErrorException(
-        `Match conclusion processing failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        'Unable to process match results. Please contact support.',
       );
     }
   }
@@ -816,7 +819,7 @@ export class TokensService {
       if (transactionError) {
         const errorObj = transactionError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to create refund transaction: ${errorObj.message || 'Unknown error'}`,
+          'Unable to process refund. Please contact support.',
         );
       }
 
@@ -841,9 +844,8 @@ export class TokensService {
           .from('transactions')
           .update({ status: 'failed' })
           .eq('id', dbTransaction.id);
-        const errorObj = fetchError as { message?: string };
         throw new InternalServerErrorException(
-          `Failed to fetch current balance: ${errorObj.message || 'Unknown error'}`,
+          'Unable to process refund. Please contact support.',
         );
       }
 
@@ -867,7 +869,7 @@ export class TokensService {
           .eq('id', dbTransaction.id);
 
         throw new InternalServerErrorException(
-          `Failed to refund stake: ${balanceError.message}`,
+          'Unable to process refund. Please contact support.',
         );
       }
 
@@ -881,7 +883,7 @@ export class TokensService {
 
       if (updateError || !completedTransaction) {
         throw new InternalServerErrorException(
-          `Failed to complete refund transaction: ${updateError?.message || 'No transaction returned'}`,
+          'Unable to finalize refund. Please contact support.',
         );
       }
 
@@ -895,7 +897,7 @@ export class TokensService {
         throw error;
       }
       throw new InternalServerErrorException(
-        `Refund processing failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        'Unable to process refund. Please contact support.',
       );
     }
   }
