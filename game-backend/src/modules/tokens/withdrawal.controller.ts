@@ -37,6 +37,12 @@ export class WithdrawalController {
       throw new BadRequestException('Valid withdrawal amount is required');
     }
 
+    if (amount < 10) {
+      throw new BadRequestException(
+        'Minimum withdrawal amount is 10 tokens (100 ETB)',
+      );
+    }
+
     if (!paymentMethod) {
       throw new BadRequestException('Payment method is required');
     }

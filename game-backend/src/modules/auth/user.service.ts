@@ -22,17 +22,17 @@ export class UserService {
   private normalizePhoneNumber(phoneNumber: string): string {
     // Remove all spaces, dashes, and parentheses
     let normalized = phoneNumber.replace(/[\s\-\(\)]/g, '');
-    
+
     // If it starts with 0, replace with +251 (Ethiopia country code)
     if (normalized.startsWith('0')) {
       normalized = '+251' + normalized.substring(1);
     }
-    
+
     // If it doesn't start with +, assume it's Ethiopian and add +251
     if (!normalized.startsWith('+')) {
       normalized = '+251' + normalized;
     }
-    
+
     return normalized;
   }
 
@@ -115,6 +115,8 @@ export class UserService {
       tokenBalance: userData.token_balance,
       kycStatus: userData.kyc_status,
       kycDocumentUrl: userData.kyc_document_url,
+      isAdmin: userData.is_admin ?? false,
+      freeMatchesRemaining: userData.free_matches_remaining ?? 3,
       createdAt: new Date(userData.created_at),
       updatedAt: new Date(userData.updated_at),
     };
@@ -128,18 +130,18 @@ export class UserService {
   ): Promise<{ token: string }> {
     // Create JWT token for session
     const jwtSecret = process.env.JWT_SECRET;
-    
+
     if (!jwtSecret) {
       throw new BadRequestException('JWT_SECRET is not configured');
     }
-    
+
     const token = jwt.sign(
-      { 
+      {
         sub: userId,
         iat: Math.floor(Date.now() / 1000),
-        exp: Math.floor(Date.now() / 1000) + (24 * 60 * 60), // 24 hours
+        exp: Math.floor(Date.now() / 1000) + 24 * 60 * 60, // 24 hours
       },
-      jwtSecret
+      jwtSecret,
     );
 
     // Store/update device fingerprint only if provided
@@ -172,7 +174,10 @@ export class UserService {
     }
 
     // Verify password
-    const isPasswordValid = await bcrypt.compare(password, userData.password_hash);
+    const isPasswordValid = await bcrypt.compare(
+      password,
+      userData.password_hash,
+    );
 
     if (!isPasswordValid) {
       throw new BadRequestException('Invalid credentials');
@@ -180,20 +185,20 @@ export class UserService {
 
     // Create JWT token
     const jwtSecret = process.env.JWT_SECRET;
-    
+
     if (!jwtSecret) {
       throw new BadRequestException('JWT_SECRET is not configured');
     }
-    
+
     const token = jwt.sign(
-      { 
+      {
         sub: userData.id,
         phoneNumber: userData.phone_number,
         username: userData.username,
         iat: Math.floor(Date.now() / 1000),
-        exp: Math.floor(Date.now() / 1000) + (24 * 60 * 60), // 24 hours
+        exp: Math.floor(Date.now() / 1000) + 24 * 60 * 60, // 24 hours
       },
-      jwtSecret
+      jwtSecret,
     );
 
     // Store/update device fingerprint if provided
@@ -209,6 +214,8 @@ export class UserService {
       tokenBalance: userData.token_balance,
       kycStatus: userData.kyc_status,
       kycDocumentUrl: userData.kyc_document_url,
+      isAdmin: userData.is_admin ?? false,
+      freeMatchesRemaining: userData.free_matches_remaining ?? 3,
       createdAt: new Date(userData.created_at),
       updatedAt: new Date(userData.updated_at),
     };
@@ -226,7 +233,9 @@ export class UserService {
     const { error } = await adminClient.auth.admin.signOut(userId, 'global');
 
     if (error) {
-      throw new BadRequestException(`Failed to sign out user: ${error.message}`);
+      throw new BadRequestException(
+        `Failed to sign out user: ${error.message}`,
+      );
     }
   }
 
@@ -255,6 +264,8 @@ export class UserService {
       tokenBalance: userData.token_balance,
       kycStatus: userData.kyc_status,
       kycDocumentUrl: userData.kyc_document_url,
+      isAdmin: userData.is_admin ?? false,
+      freeMatchesRemaining: userData.free_matches_remaining ?? 3,
       createdAt: new Date(userData.created_at),
       updatedAt: new Date(userData.updated_at),
     };
@@ -281,6 +292,8 @@ export class UserService {
       tokenBalance: userData.token_balance,
       kycStatus: userData.kyc_status,
       kycDocumentUrl: userData.kyc_document_url,
+      isAdmin: userData.is_admin ?? false,
+      freeMatchesRemaining: userData.free_matches_remaining ?? 3,
       createdAt: new Date(userData.created_at),
       updatedAt: new Date(userData.updated_at),
     };
@@ -289,14 +302,14 @@ export class UserService {
   async verifyToken(token: string): Promise<User | null> {
     try {
       const jwtSecret = process.env.JWT_SECRET;
-      
+
       if (!jwtSecret) {
         return null;
       }
-      
+
       // Verify and decode the JWT token
       const decoded = jwt.verify(token, jwtSecret) as { sub: string };
-      
+
       // Find the user by ID
       return await this.findUserById(decoded.sub);
     } catch (error) {
@@ -400,7 +413,9 @@ export class UserService {
     // Get all completed matches where user participated
     const { data: matches, error: matchesError } = await client
       .from('matches')
-      .select('id, creator_id, opponent_id, winner_id, stake_amount, commission_amount, completed_at')
+      .select(
+        'id, creator_id, opponent_id, winner_id, stake_amount, commission_amount, completed_at',
+      )
       .or(`creator_id.eq.${userId},opponent_id.eq.${userId}`)
       .eq('status', 'completed')
       .order('completed_at', { ascending: true });
@@ -432,7 +447,7 @@ export class UserService {
           tempStreak = 0;
         }
       }
-      
+
       // Current streak is the last consecutive wins
       for (let i = matches.length - 1; i >= 0; i--) {
         if (matches[i].winner_id === userId) {
@@ -443,7 +458,8 @@ export class UserService {
       }
     }
 
-    const winRate = totalMatches > 0 ? Math.round((matchesWon / totalMatches) * 100) : 0;
+    const winRate =
+      totalMatches > 0 ? Math.round((matchesWon / totalMatches) * 100) : 0;
 
     // Get token transactions
     const { data: winningsTransactions, error: winningsError } = await client
@@ -473,8 +489,13 @@ export class UserService {
     }
 
     // Calculate token statistics
-    const totalTokensWon = winningsTransactions?.reduce((sum, t) => sum + Number(t.amount), 0) || 0;
-    const totalTokensLost = stakeTransactions?.reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0) || 0;
+    const totalTokensWon =
+      winningsTransactions?.reduce((sum, t) => sum + Number(t.amount), 0) || 0;
+    const totalTokensLost =
+      stakeTransactions?.reduce(
+        (sum, t) => sum + Math.abs(Number(t.amount)),
+        0,
+      ) || 0;
 
     return {
       totalMatches,
@@ -487,5 +508,4 @@ export class UserService {
       bestStreak,
     };
   }
-
 }

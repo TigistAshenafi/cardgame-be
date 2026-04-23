@@ -70,12 +70,37 @@ export class KycService {
     }
 
     try {
+      // Ensure the storage bucket exists (create if missing)
+      const client = this.supabaseService.getAdminClient();
+
+      // Check if user already has a pending or approved document
+      const { data: existingDocs } = await client
+        .from('kyc_documents')
+        .select('id, status')
+        .eq('user_id', userId)
+        .in('status', ['pending', 'approved']);
+
+      if (existingDocs && existingDocs.length > 0) {
+        const existing = existingDocs[0] as { status: string };
+        if (existing.status === 'approved') {
+          throw new BadRequestException('Your identity is already verified.');
+        }
+        throw new BadRequestException(
+          'You already have a document under review. Please wait for the result before uploading again.',
+        );
+      }
+
+      const { data: buckets } = await client.storage.listBuckets();
+      const bucketExists = (buckets || []).some((b: any) => b.id === 'kyc-documents');
+      if (!bucketExists) {
+        await client.storage.createBucket('kyc-documents', { public: false });
+      }
+
       // Upload file to Supabase Storage
       const fileExtension = fileName.split('.').pop();
-      const storagePath = `kyc-documents/${userId}/${Date.now()}-${documentType}.${fileExtension}`;
+      const storagePath = `${userId}/${Date.now()}-${documentType}.${fileExtension}`;
 
-      const { error: uploadError } = await this.supabaseService
-        .getAdminClient()
+      const { error: uploadError } = await client
         .storage.from('kyc-documents')
         .upload(storagePath, file, {
           contentType: mimeType,
@@ -87,25 +112,21 @@ export class KycService {
       }
 
       // Get public URL for the uploaded file
-      const { data: urlData } = this.supabaseService
-        .getAdminClient()
+      const { data: urlData } = client
         .storage.from('kyc-documents')
         .getPublicUrl(storagePath);
 
       // Create KYC document record
-      const kycDocument: Omit<KycDocument, 'id'> = {
-        userId,
-        documentType,
-        documentUrl: urlData.publicUrl,
-        status: 'pending',
-        uploadedAt: new Date(),
-      };
-
       const { data: insertedDoc, error: insertError } =
-        await this.supabaseService
-          .getAdminClient()
+        await client
           .from('kyc_documents')
-          .insert(kycDocument)
+          .insert({
+            user_id: userId,
+            document_type: documentType,
+            document_url: urlData.publicUrl,
+            status: 'pending',
+            uploaded_at: new Date().toISOString(),
+          })
           .select()
           .single();
 
@@ -136,14 +157,68 @@ export class KycService {
       .getAdminClient()
       .from('kyc_documents')
       .select('*')
-      .eq('userId', userId)
-      .order('uploadedAt', { ascending: false });
+      .eq('user_id', userId)
+      .order('uploaded_at', { ascending: false });
 
     if (error) {
       throw new Error(`Failed to fetch user documents: ${error.message}`);
     }
 
     return data || [];
+  }
+
+  async getDocumentSignedUrl(documentId: string, expiresIn = 300): Promise<string> {
+    const client = this.supabaseService.getAdminClient();
+
+    const { data: doc, error } = await client
+      .from('kyc_documents')
+      .select('document_url')
+      .eq('id', documentId)
+      .single();
+
+    if (error || !doc) throw new NotFoundException('Document not found');
+
+    const rawUrl: string = (doc as { document_url: string }).document_url;
+    console.log('[KycService] getDocumentSignedUrl - stored URL:', rawUrl);
+
+    // Supabase public URL format:
+    //   https://<project>.supabase.co/storage/v1/object/public/kyc-documents/<path>
+    // Try multiple markers to extract the storage path
+    const markers = [
+      '/object/public/kyc-documents/',
+      '/object/sign/kyc-documents/',
+      '/kyc-documents/',
+    ];
+
+    let storagePath: string | null = null;
+    for (const marker of markers) {
+      const idx = rawUrl.indexOf(marker);
+      if (idx !== -1) {
+        storagePath = decodeURIComponent(rawUrl.slice(idx + marker.length));
+        // Strip any query string (e.g. ?token=...)
+        const qIdx = storagePath.indexOf('?');
+        if (qIdx !== -1) storagePath = storagePath.slice(0, qIdx);
+        break;
+      }
+    }
+
+    if (!storagePath) {
+      console.error('[KycService] Could not extract path from URL:', rawUrl);
+      throw new BadRequestException('Cannot resolve storage path from document URL');
+    }
+
+    console.log('[KycService] Extracted storage path:', storagePath);
+
+    const { data: signedData, error: signErr } = await client
+      .storage.from('kyc-documents')
+      .createSignedUrl(storagePath, expiresIn);
+
+    if (signErr || !signedData?.signedUrl) {
+      console.error('[KycService] createSignedUrl error:', signErr);
+      throw new BadRequestException(`Failed to generate signed URL: ${signErr?.message}`);
+    }
+
+    return signedData.signedUrl;
   }
 
   /**
@@ -181,9 +256,9 @@ export class KycService {
 
     const updateData = {
       status: statusUpdate.status,
-      rejectionReason: statusUpdate.rejectionReason,
-      reviewedAt: new Date(),
-      reviewedBy: statusUpdate.reviewedBy,
+      rejection_reason: statusUpdate.rejectionReason,
+      reviewed_at: new Date().toISOString(),
+      reviewed_by: statusUpdate.reviewedBy,
     };
 
     const { data: updatedDoc, error } = await this.supabaseService
@@ -235,7 +310,7 @@ export class KycService {
       .from('kyc_documents')
       .select('*')
       .eq('status', 'pending')
-      .order('uploadedAt', { ascending: true });
+      .order('uploaded_at', { ascending: true });
 
     if (error) {
       throw new Error(`Failed to fetch pending documents: ${error.message}`);
@@ -321,8 +396,8 @@ export class KycService {
       .getAdminClient()
       .from('users')
       .update({
-        kycStatus: status,
-        updatedAt: new Date(),
+        kyc_status: status,
+        updated_at: new Date().toISOString(),
       })
       .eq('id', userId);
 

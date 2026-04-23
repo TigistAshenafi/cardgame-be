@@ -1,4 +1,4 @@
-import { IsNumber, IsPositive, IsObject, ValidateNested, IsIn } from 'class-validator';
+import { IsNumber, IsPositive, Min, IsObject, ValidateNested, IsIn } from 'class-validator';
 import { Type } from 'class-transformer';
 
 class PaymentMethodDto {
@@ -14,6 +14,7 @@ class PaymentMethodDto {
 export class PurchaseTokensDto {
   @IsNumber()
   @IsPositive()
+  @Min(5, { message: 'Minimum purchase is 5 tokens (25 ETB)' })
   amount: number;
 
   @ValidateNested()

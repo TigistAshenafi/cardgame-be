@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { SupabaseService } from '../../database/supabase.service';
 import { TokensService } from '../tokens/tokens.service';
+import { GameGateway } from '../sockets/game.gateway';
 import {
   Match,
   GameState,
@@ -19,54 +20,79 @@ export class MatchmakingService {
   constructor(
     private readonly supabaseService: SupabaseService,
     private readonly tokensService: TokensService,
+    private readonly gameGateway: GameGateway,
   ) {}
 
   /**
-   * Create a new match with stake setting
+   * Create a new match with stake setting.
+   * If the creator has free_matches_remaining > 0, the match is free automatically.
    * @param creatorId - The user ID creating the match
-   * @param stakeAmount - The stake amount for the match
+   * @param stakeAmount - The stake amount for the match (ignored for free matches)
    * @returns Created match
    */
   async createMatch(creatorId: string, stakeAmount: number): Promise<Match> {
-    // Validate stake amount
-    if (stakeAmount < GAME_CONSTANTS.MIN_STAKE_AMOUNT) {
-      throw new BadRequestException(
-        `Stake amount must be at least ${GAME_CONSTANTS.MIN_STAKE_AMOUNT}`,
-      );
-    }
+    const client = this.supabaseService.getAdminClient();
 
-    if (stakeAmount > GAME_CONSTANTS.MAX_STAKE_AMOUNT) {
-      throw new BadRequestException(
-        `Stake amount cannot exceed ${GAME_CONSTANTS.MAX_STAKE_AMOUNT}`,
-      );
+    // Check if user has free matches remaining
+    const { data: userData } = await client
+      .from('users')
+      .select('free_matches_remaining, is_admin, username')
+      .eq('id', creatorId)
+      .single();
+
+    const isAdmin = (userData as any)?.is_admin === true;
+
+    const freeMatchesRemaining = (userData as any)?.free_matches_remaining ?? 0;
+    const isFreeMatch = !isAdmin && freeMatchesRemaining > 0;
+
+    // Validate stake amount (only for paid matches)
+    if (!isFreeMatch) {
+      if (stakeAmount === 0) {
+        throw new BadRequestException(
+          'Your free matches have been used up. Purchase tokens to continue playing.',
+        );
+      }
+
+      if (stakeAmount < GAME_CONSTANTS.MIN_STAKE_AMOUNT) {
+        throw new BadRequestException(
+          `Stake amount must be at least ${GAME_CONSTANTS.MIN_STAKE_AMOUNT}`,
+        );
+      }
+
+      if (stakeAmount > GAME_CONSTANTS.MAX_STAKE_AMOUNT) {
+        throw new BadRequestException(
+          `Stake amount cannot exceed ${GAME_CONSTANTS.MAX_STAKE_AMOUNT}`,
+        );
+      }
     }
 
     // Check if user has sufficient balance
     console.log(`[MatchmakingService] Checking balance for user: ${creatorId}, stake: ${stakeAmount}`);
     const currentBalance = await this.tokensService.getBalance(creatorId);
     console.log(`[MatchmakingService] Current balance: ${currentBalance}`);
-    
-    const hasSufficientBalance =
-      await this.tokensService.validateSufficientBalance(
-        creatorId,
-        stakeAmount,
-      );
 
-    console.log(`[MatchmakingService] Has sufficient balance: ${hasSufficientBalance}`);
-    
-    if (!hasSufficientBalance) {
-      throw new BadRequestException(`Insufficient token balance for stake. Required: ${stakeAmount}, Available: ${currentBalance}`);
+    if (!isFreeMatch) {
+      const hasSufficientBalance =
+        await this.tokensService.validateSufficientBalance(
+          creatorId,
+          stakeAmount,
+        );
+
+      console.log(`[MatchmakingService] Has sufficient balance: ${hasSufficientBalance}`);
+
+      if (!hasSufficientBalance) {
+        throw new BadRequestException(`Insufficient token balance for stake. Required: ${stakeAmount}, Available: ${currentBalance}`);
+      }
     }
 
-    const client = this.supabaseService.getAdminClient();
-
     try {
-      // Deduct stake from creator's balance
-      await this.tokensService.deductStake(creatorId, stakeAmount);
+      // Deduct stake from creator's balance (skip for free matches)
+      if (!isFreeMatch) {
+        await this.tokensService.deductStake(creatorId, stakeAmount);
+      }
 
       // Calculate commission amount
-      const commissionAmount =
-        this.tokensService.calculateCommission(stakeAmount);
+      const commissionAmount = isFreeMatch ? 0 : this.tokensService.calculateCommission(stakeAmount);
 
       // Create initial game state
       const gameState: GameState = {
@@ -86,6 +112,7 @@ export class MatchmakingService {
           commission_amount: commissionAmount,
           status: 'waiting',
           game_state: gameState,
+          is_free: isFreeMatch,
         })
         .select()
         .single();
@@ -94,8 +121,10 @@ export class MatchmakingService {
       const { data: match, error: matchError } = typedResponse;
 
       if (matchError) {
-        // Refund the stake if match creation fails
-        await this.tokensService.awardWinnings(creatorId, stakeAmount, 0); // No commission for refund
+        // Refund the stake if match creation fails (only for paid matches)
+        if (!isFreeMatch) {
+          await this.tokensService.awardWinnings(creatorId, stakeAmount, 0);
+        }
         throw new InternalServerErrorException(
           `Failed to create match: ${(matchError as Error).message}`,
         );
@@ -113,6 +142,19 @@ export class MatchmakingService {
         throw new InternalServerErrorException(
           `Failed to update match game state: ${(updateError as Error).message}`,
         );
+      }
+
+      // Decrement free matches counter after successful creation
+      if (isFreeMatch) {
+        await client
+          .from('users')
+          .update({ free_matches_remaining: freeMatchesRemaining - 1 })
+          .eq('id', creatorId);
+
+        // Notify all connected admins about the new free match
+        const creatorUsername = (userData as any)?.username ?? 'Unknown';
+        const createdMatch = this.mapMatchFromDb(match);
+        this.gameGateway.notifyAdminsOfFreeMatch(createdMatch.id, creatorUsername);
       }
 
       return this.mapMatchFromDb(match);
@@ -159,6 +201,7 @@ export class MatchmakingService {
         creator_id: string;
         opponent_id?: string;
         stake_amount: number;
+        is_free?: boolean;
       };
 
       // Validate match state
@@ -174,19 +217,33 @@ export class MatchmakingService {
         throw new BadRequestException('Match is already full');
       }
 
-      // Check if user has sufficient balance for the stake
-      const hasSufficientBalance =
-        await this.tokensService.validateSufficientBalance(
-          playerId,
-          matchData.stake_amount,
-        );
+      const isMatchFree = matchData.is_free === true;
 
-      if (!hasSufficientBalance) {
-        throw new BadRequestException('Insufficient token balance for stake');
+      // Free matches can only be joined by admin users
+      if (isMatchFree) {
+        const { data: joinerData } = await client
+          .from('users')
+          .select('is_admin')
+          .eq('id', playerId)
+          .single();
+
+        if (!(joinerData as any)?.is_admin) {
+          throw new BadRequestException('Free matches can only be joined by admin users');
+        }
+      } else {
+        // Paid match: check balance and deduct stake
+        const hasSufficientBalance =
+          await this.tokensService.validateSufficientBalance(
+            playerId,
+            matchData.stake_amount,
+          );
+
+        if (!hasSufficientBalance) {
+          throw new BadRequestException('Insufficient token balance for stake');
+        }
+
+        await this.tokensService.deductStake(playerId, matchData.stake_amount);
       }
-
-      // Deduct stake from joining player's balance
-      await this.tokensService.deductStake(playerId, matchData.stake_amount);
 
       // Update match with opponent and automatically start the game
       const updatedMatch = await this.startGameAutomatically(
@@ -211,14 +268,14 @@ export class MatchmakingService {
   }
 
   /**
-   * Get available matches for joining (excludes user's own matches)
-   * @param userId - Optional user ID to exclude their own matches
-   * @param limit - Maximum number of matches to return
-   * @returns Array of available matches
+   * Get available matches for joining.
+   * - Free matches are only visible to admin users and the creator.
+   * - Regular users only see paid matches (plus their own free matches via getUserMatches).
    */
   async getAvailableMatches(
     limit: number = 20,
     userId?: string,
+    isAdmin = false,
   ): Promise<Match[]> {
     const client = this.supabaseService.getAdminClient();
 
@@ -234,6 +291,11 @@ export class MatchmakingService {
       // Exclude user's own matches if userId is provided
       if (userId) {
         query = query.neq('creator_id', userId);
+      }
+
+      // Non-admin users cannot see free matches created by others
+      if (!isAdmin) {
+        query = query.eq('is_free', false);
       }
 
       const { data: matches, error } = await query;
@@ -390,6 +452,7 @@ export class MatchmakingService {
         creator_id: string;
         status: string;
         stake_amount: number;
+        is_free?: boolean;
       };
 
       // Validate cancellation permissions
@@ -427,8 +490,26 @@ export class MatchmakingService {
         );
       }
 
-      // Refund the stake to the creator
-      await this.tokensService.awardWinnings(userId, matchData.stake_amount, 0); // No commission for refund
+      // A match is free if is_free flag is set OR stake_amount is 0
+      const isFreeMatch = matchData.is_free === true || matchData.stake_amount === 0;
+
+      if (!isFreeMatch) {
+        // Refund the stake to the creator
+        await this.tokensService.awardWinnings(userId, matchData.stake_amount, 0);
+      } else {
+        // Restore the free match credit
+        const { data: userData } = await client
+          .from('users')
+          .select('free_matches_remaining')
+          .eq('id', userId)
+          .single();
+
+        const current = (userData as any)?.free_matches_remaining ?? 0;
+        await client
+          .from('users')
+          .update({ free_matches_remaining: current + 1 })
+          .eq('id', userId);
+      }
 
       return this.mapMatchFromDb(cancelledMatch);
     } catch (error) {
@@ -617,6 +698,7 @@ export class MatchmakingService {
       status: string;
       winner_id?: string;
       game_state?: unknown;
+      is_free?: boolean;
       created_at: string;
       completed_at?: string;
     };
@@ -629,6 +711,7 @@ export class MatchmakingService {
       commissionAmount: match.commission_amount,
       status: match.status as 'waiting' | 'active' | 'completed' | 'cancelled',
       winnerId: match.winner_id,
+      isFree: match.is_free ?? false,
       gameState: (match.game_state as GameState) || {
         matchId: match.id,
         players: [],
@@ -685,9 +768,13 @@ export class MatchmakingService {
             id: string;
             creator_id: string;
             stake_amount: number;
+            is_free?: boolean;
           };
 
-          console.log(`[MatchmakingService] Cancelling expired match ${matchData.id}, refunding ${matchData.stake_amount} tokens to ${matchData.creator_id}`);
+          // A match is free if is_free flag is set OR stake_amount is 0
+          const isFreeMatch = matchData.is_free === true || matchData.stake_amount === 0;
+
+          console.log(`[MatchmakingService] Cancelling expired match ${matchData.id}, isFree: ${isFreeMatch}, stake: ${matchData.stake_amount}`);
 
           // Update match status to cancelled
           const { error: updateError } = await client
@@ -703,12 +790,27 @@ export class MatchmakingService {
             continue;
           }
 
-          // Refund stake to creator (no commission for expired matches)
-          await this.tokensService.awardWinnings(
-            matchData.creator_id,
-            matchData.stake_amount,
-            0, // No commission for refund
-          );
+          if (isFreeMatch) {
+            // Restore free match credit
+            const { data: userData } = await client
+              .from('users')
+              .select('free_matches_remaining')
+              .eq('id', matchData.creator_id)
+              .single();
+
+            const current = (userData as any)?.free_matches_remaining ?? 0;
+            await client
+              .from('users')
+              .update({ free_matches_remaining: current + 1 })
+              .eq('id', matchData.creator_id);
+          } else {
+            // Refund stake to creator (no commission for expired matches)
+            await this.tokensService.awardWinnings(
+              matchData.creator_id,
+              matchData.stake_amount,
+              0,
+            );
+          }
 
           cleanedCount++;
           console.log(`[MatchmakingService] Successfully cleaned up match ${matchData.id}`);

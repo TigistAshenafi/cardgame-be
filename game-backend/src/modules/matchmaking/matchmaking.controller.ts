@@ -28,10 +28,9 @@ export class MatchmakingController {
   ): Promise<ApiResponse<Match>> {
     try {
       console.log('[MatchmakingController] Create match request');
-      console.log('[MatchmakingController] User:', JSON.stringify(user, null, 2));
       console.log('[MatchmakingController] User ID:', user.id);
       console.log('[MatchmakingController] Stake amount:', body.stakeAmount);
-      
+
       const match = await this.matchmakingService.createMatch(
         user.id,
         body.stakeAmount,
@@ -79,7 +78,8 @@ export class MatchmakingController {
     try {
       const matches = await this.matchmakingService.getAvailableMatches(
         limit ? parseInt(limit) : 20,
-        user.id, // Exclude user's own matches
+        user.id,
+        user.isAdmin === true,
       );
       return {
         success: true,

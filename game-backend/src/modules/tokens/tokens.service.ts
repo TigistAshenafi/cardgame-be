@@ -47,6 +47,46 @@ export class TokensService {
   }
 
   /**
+   * Credit an amount to the system user's balance (for commission and withdrawal fees)
+   */
+  private async creditSystemUser(
+    amount: number,
+    reference: string,
+    type: 'commission' | 'withdrawal_fee',
+  ): Promise<void> {
+    const systemUserId = process.env.SYSTEM_USER_ID;
+    if (!systemUserId || amount <= 0) return;
+
+    const client = this.supabaseService.getAdminClient();
+
+    // Increment system user balance
+    const { data: sysUser, error: fetchErr } = await client
+      .from('users')
+      .select('token_balance')
+      .eq('id', systemUserId)
+      .single();
+
+    if (fetchErr || !sysUser) return; // silently skip if system user not found
+
+    const newBalance =
+      (this.castUserBalance(sysUser).token_balance ?? 0) + amount;
+
+    await client
+      .from('users')
+      .update({ token_balance: newBalance, updated_at: new Date().toISOString() })
+      .eq('id', systemUserId);
+
+    // Record the transaction for audit
+    await client.from('transactions').insert({
+      user_id: systemUserId,
+      type: 'winnings' as const, // reuse existing allowed type
+      amount,
+      status: 'completed' as const,
+      payment_reference: `${type}_${reference}`,
+    });
+  }
+
+  /**
    * Purchase tokens for a user
    * @param userId - The user's ID
    * @param amount - Amount of tokens to purchase
@@ -427,6 +467,13 @@ export class TokensService {
         );
       }
 
+      // Credit commission to system user
+      await this.creditSystemUser(
+        commission,
+        `match_winnings_${Date.now()}_${userId}`,
+        'commission',
+      );
+
       return this.mapTransactionFromDb(
         this.castDbTransaction(completedTransaction),
       );
@@ -596,6 +643,7 @@ export class TokensService {
         .from('transactions')
         .select('*')
         .eq('user_id', userId)
+        .in('type', ['purchase', 'withdrawal', 'winnings', 'refund'])
         .order('created_at', { ascending: false })
         .limit(limit);
 
@@ -607,8 +655,9 @@ export class TokensService {
 
       if (error) {
         const errorObj = error as { message?: string };
+        console.error('[TokensService] getTransactionHistory error:', errorObj);
         throw new InternalServerErrorException(
-          'Unable to retrieve transaction history. Please try again later.',
+          `Unable to retrieve transaction history: ${errorObj.message || 'Unknown error'}`,
         );
       }
 
@@ -754,6 +803,9 @@ export class TokensService {
       }
 
       const finalTransaction = this.castDbTransaction(completedTransaction);
+
+      // Credit commission to system user
+      await this.creditSystemUser(commission, `match_${matchId}`, 'commission');
 
       return {
         commission,

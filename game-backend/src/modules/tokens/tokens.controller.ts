@@ -11,7 +11,7 @@ import { TokensService } from './tokens.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { GetUser } from '../auth/decorators/user.decorator';
 import { PurchaseTokensDto, PurchaseResponseDto } from './dto/purchase.dto';
-import type { JwtPayload } from '../../types';
+import type { User } from '../../types';
 
 @Controller('tokens')
 @UseGuards(JwtAuthGuard)
@@ -21,16 +21,16 @@ export class TokensController {
   @Post('purchase')
   @HttpCode(HttpStatus.OK)
   async purchaseTokens(
-    @GetUser() user: JwtPayload,
+    @GetUser() user: User,
     @Body() purchaseDto: PurchaseTokensDto,
   ): Promise<PurchaseResponseDto> {
     const transaction = await this.tokensService.purchaseTokens(
-      user.sub,
+      user.id,
       purchaseDto.amount,
       purchaseDto.paymentMethod,
     );
 
-    const newBalance = await this.tokensService.getBalance(user.sub);
+    const newBalance = await this.tokensService.getBalance(user.id);
 
     return {
       success: true,
@@ -45,15 +45,15 @@ export class TokensController {
   }
 
   @Get('balance')
-  async getBalance(@GetUser() user: JwtPayload): Promise<{ balance: number }> {
-    const balance = await this.tokensService.getBalance(user.sub);
+  async getBalance(@GetUser() user: User): Promise<{ balance: number }> {
+    const balance = await this.tokensService.getBalance(user.id);
     return { balance };
   }
 
   @Get('transactions')
-  async getTransactions(@GetUser() user: JwtPayload) {
+  async getTransactions(@GetUser() user: User) {
     const transactions = await this.tokensService.getTransactionHistory(
-      user.sub,
+      user.id,
     );
     return { transactions };
   }

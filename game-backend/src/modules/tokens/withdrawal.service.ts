@@ -34,6 +34,38 @@ export class WithdrawalService {
   ) {}
 
   /**
+   * Credit withdrawal fee to the system user
+   */
+  private async creditSystemUser(fee: number, reference: string): Promise<void> {
+    const systemUserId = process.env.SYSTEM_USER_ID;
+    if (!systemUserId || fee <= 0) return;
+
+    const client = this.supabaseService.getAdminClient();
+
+    const { data: sysUser, error: fetchErr } = await client
+      .from('users')
+      .select('token_balance')
+      .eq('id', systemUserId)
+      .single();
+
+    if (fetchErr || !sysUser) return;
+
+    const current = (sysUser as { token_balance: number }).token_balance ?? 0;
+    await client
+      .from('users')
+      .update({ token_balance: current + fee, updated_at: new Date().toISOString() })
+      .eq('id', systemUserId);
+
+    await client.from('transactions').insert({
+      user_id: systemUserId,
+      type: 'winnings' as const,
+      amount: fee,
+      status: 'completed' as const,
+      payment_reference: `withdrawal_fee_${reference}`,
+    });
+  }
+
+  /**
    * Initiate withdrawal with KYC enforcement
    */
   async initiateWithdrawal(
@@ -43,6 +75,12 @@ export class WithdrawalService {
 
     if (amount <= 0) {
       throw new BadRequestException('Withdrawal amount must be positive');
+    }
+
+    if (amount < 10) {
+      throw new BadRequestException(
+        'Minimum withdrawal amount is 10 tokens (100 ETB)',
+      );
     }
 
     // Enforce KYC requirement
@@ -135,6 +173,14 @@ export class WithdrawalService {
           withdrawal.amount,
         );
 
+        // Credit withdrawal fee to system user
+        if (paymentResult.processingFee && paymentResult.processingFee > 0) {
+          await this.creditSystemUser(
+            paymentResult.processingFee,
+            withdrawalId,
+          );
+        }
+
         // Update withdrawal status to completed
         const completedWithdrawal = await this.updateWithdrawalStatus(
           withdrawalId,
@@ -204,8 +250,8 @@ export class WithdrawalService {
       .getAdminClient()
       .from('withdrawal_requests')
       .select('*')
-      .eq('userId', userId)
-      .order('createdAt', { ascending: false });
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
 
     if (error) {
       throw new Error(`Failed to fetch user withdrawals: ${error.message}`);
@@ -223,7 +269,7 @@ export class WithdrawalService {
       .from('withdrawal_requests')
       .select('*')
       .eq('status', 'pending')
-      .order('createdAt', { ascending: true });
+      .order('created_at', { ascending: true });
 
     if (error) {
       throw new Error(`Failed to fetch pending withdrawals: ${error.message}`);
@@ -439,8 +485,8 @@ export class WithdrawalService {
       .getAdminClient()
       .from('users')
       .update({
-        tokenBalance: newBalance,
-        updatedAt: new Date(),
+        token_balance: newBalance,
+        updated_at: new Date().toISOString(),
       })
       .eq('id', userId);
 

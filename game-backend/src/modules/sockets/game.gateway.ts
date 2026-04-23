@@ -50,6 +50,9 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
   // Player-to-socket mapping for connection management
   private playerSockets = new Map<string, Socket>();
 
+  // Track admin socket IDs for free match notifications
+  private adminSockets = new Set<string>();
+
   // Match-to-players mapping for room management
   private matchPlayers = new Map<string, Set<string>>();
 
@@ -88,6 +91,13 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     // Map player to socket for easy lookup
     this.playerSockets.set(userId, client);
 
+    // Track admin sockets for free match notifications
+    const isAdmin = client.handshake?.query?.isAdmin === 'true';
+    if (isAdmin) {
+      this.adminSockets.add(userId);
+      this.logger.log(`Admin ${username} (${userId}) connected`);
+    }
+
     this.logger.log(
       `Player ${username} (${userId}) connected with socket ${client.id}`,
     );
@@ -110,20 +120,31 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (userId) {
       // Remove from player-socket mapping
       this.playerSockets.delete(userId);
+      // Remove from admin tracking
+      this.adminSockets.delete(userId);
 
-      // If player was in an active match, DON'T start disconnection timer during gameplay
-      // The disconnection timer is only for connection issues, not for normal gameplay
+      // If player was in an active match, start the 3-minute reconnection timer
+      // Requirement 1: start timer on disconnection during a match
       if (matchId) {
-        this.logger.log(`Player ${username} disconnected from match ${matchId} - NOT starting timer (gameplay in progress)`);
-        
-        // Just notify other players about disconnection without starting timer
+        this.logger.log(
+          `Player ${username} disconnected from match ${matchId} - starting 3-minute reconnection timer`,
+        );
+
+        // Preserve current game state for restoration on reconnect
+        this.gameService.getMatch(matchId).then((match) => {
+          const gameState = match?.gameState ?? undefined;
+          this.startDisconnectionTimer(userId, matchId, gameState);
+        });
+
+        // Notify the opponent immediately
         this.broadcastToMatch(matchId, 'gameEvent', {
           type: 'PLAYER_DISCONNECTED',
           matchId,
           playerId: userId,
           data: {
             username,
-            timerStarted: false,
+            timerStarted: true,
+            timeoutMs: GAME_CONSTANTS.RECONNECTION_TIMEOUT_MS,
           },
           timestamp: new Date(),
         });
@@ -587,8 +608,17 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
     this.matchPlayers.get(matchId)!.add(userId);
 
-    // Send restored game state to the reconnected player
-    if (reconnectionResult.gameState) {
+    // Requirement 2: restore the live game state from the source of truth
+    const liveMatch = await this.gameService.getMatch(matchId);
+    if (liveMatch) {
+      // Mark the player as connected in the game state
+      const player = liveMatch.gameState.players.find((p) => p.id === userId);
+      if (player) {
+        player.connected = true;
+      }
+      client.emit('matchUpdate', liveMatch);
+    } else if (reconnectionResult.gameState) {
+      // Fall back to preserved state if live match not available
       client.emit('matchUpdate', reconnectionResult.gameState);
     }
 
@@ -629,6 +659,24 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
         `Player ${playerId} not connected - cannot send ${event}`,
       );
     }
+  }
+
+  /**
+   * Notifies all connected admin users about a new free match
+   */
+  notifyAdminsOfFreeMatch(matchId: string, creatorUsername: string): void {
+    const payload = { matchId, creatorUsername, createdAt: new Date() };
+    let notified = 0;
+    for (const adminId of this.adminSockets) {
+      const socket = this.playerSockets.get(adminId);
+      if (socket) {
+        socket.emit('freeMatchCreated', payload);
+        notified++;
+      }
+    }
+    this.logger.log(
+      `Notified ${notified} admin(s) of free match ${matchId} by ${creatorUsername}`,
+    );
   }
 
   /**
@@ -968,6 +1016,40 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     );
 
     if (connectedPlayer) {
+      this.logger.log(
+        `Declaring player ${connectedPlayer} as winner due to opponent ${playerId} timeout in match ${matchId}`,
+      );
+
+      // Requirement 3 & 4: award full stake to the connected player
+      this.gameService.getMatch(matchId).then(async (match) => {
+        if (match && match.status === 'active') {
+          try {
+            // Award the full stake (no commission deduction for disconnection wins)
+            const totalStake = match.stakeAmount;
+            await this.tokensService.processMatchConclusion(
+              connectedPlayer,
+              totalStake,
+              matchId,
+            );
+
+            // Mark match as completed in storage
+            match.winnerId = connectedPlayer;
+            match.status = 'completed';
+            match.gameState.gamePhase = 'match_complete';
+            await this.gameService.storeMatch(match);
+
+            this.logger.log(
+              `Awarded ${totalStake} tokens to player ${connectedPlayer} (disconnection win)`,
+            );
+          } catch (error) {
+            this.logger.error(
+              `Failed to process disconnection payout for match ${matchId}:`,
+              error,
+            );
+          }
+        }
+      });
+
       // Broadcast timeout event and declare winner
       this.broadcastToMatch(matchId, 'gameEvent', {
         type: 'TIMER_EXPIRED',
@@ -981,9 +1063,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
         timestamp: new Date(),
       });
 
-      this.logger.log(
-        `Declared player ${connectedPlayer} as winner due to opponent ${playerId} timeout in match ${matchId}`,
-      );
+      this.broadcastMatchComplete(matchId, { winnerId: connectedPlayer } as any, connectedPlayer);
     } else {
       // No connected players - match should be cancelled
       this.broadcastToMatch(matchId, 'gameEvent', {

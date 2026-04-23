@@ -18,7 +18,6 @@ import { KycService, KycDocument } from './kyc.service';
 import type { KycStatusUpdate } from './kyc.service';
 import { ApiResponse } from '../../types';
 import type { User } from '../../types';
-import type { Multer } from 'multer';
 
 @Controller('kyc')
 @UseGuards(JwtAuthGuard)
@@ -41,7 +40,7 @@ export class KycController {
 
     if (
       !documentType ||
-      !['government_id', 'passport', 'drivers_license'].includes(documentType)
+      !['government_id', 'drivers_license'].includes(documentType)
     ) {
       throw new BadRequestException('Invalid document type');
     }

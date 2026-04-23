@@ -8,6 +8,8 @@ export interface User {
   tokenBalance: number;
   kycStatus: 'pending' | 'approved' | 'rejected';
   kycDocumentUrl?: string;
+  isAdmin?: boolean;
+  freeMatchesRemaining?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -35,6 +37,7 @@ export interface Match {
   status: 'waiting' | 'active' | 'completed' | 'cancelled';
   winnerId?: string;
   gameState: GameState;
+  isFree?: boolean;
   createdAt: Date;
   completedAt?: Date;
 }
@@ -212,6 +215,7 @@ export interface ServerToClientEvents {
   }) => void;
   ping: (data: { timestamp: number }) => void;
   pong: (data?: { timestamp: number }) => void;
+  freeMatchCreated: (data: { matchId: string; creatorUsername: string; createdAt: Date }) => void;
 }
 
 export interface ClientToServerEvents {
@@ -257,7 +261,7 @@ export const GAME_CONSTANTS = {
   RECONNECTION_TIMEOUT_MS: 3 * 60 * 1000, // 3 minutes
   DEFAULT_COMMISSION_RATE: 0.10, // 10% game commission
   WITHDRAWAL_COMMISSION_RATE: 0.05, // 5% withdrawal commission
-  MIN_STAKE_AMOUNT: 1,
+  MIN_STAKE_AMOUNT: 2,
   MAX_STAKE_AMOUNT: 1000,
   PRIZE_DECK: [2, 3, 3, 4, 5] as const, // Points for rounds 1-5
   ASSASSIN_CARD: 1, // Card 1 beats card 5 (Assassin rule)
