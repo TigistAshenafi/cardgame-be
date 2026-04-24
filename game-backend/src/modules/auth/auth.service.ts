@@ -200,9 +200,12 @@ export class AuthService {
       };
     } catch (error) {
       this.logger.error('Login error:', error);
+      // Pass through specific error messages (e.g. "Incorrect password")
+      // rather than swallowing them with a generic message
+      const message = error instanceof Error ? error.message : '';
       return {
         success: false,
-        error: 'Login failed. Please try again.',
+        error: message || 'Login failed. Please try again.',
       };
     }
   }

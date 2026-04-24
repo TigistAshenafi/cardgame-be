@@ -180,7 +180,7 @@ export class UserService {
     );
 
     if (!isPasswordValid) {
-      throw new BadRequestException('Invalid credentials');
+      throw new BadRequestException('Incorrect password');
     }
 
     // Create JWT token
