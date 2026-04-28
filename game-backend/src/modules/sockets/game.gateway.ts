@@ -64,6 +64,9 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     { matchId: string; disconnectedAt: Date; gameState?: any }
   >();
 
+  // Server-side round selection timers — auto-select lowest card when time runs out
+  private roundTimers = new Map<string, NodeJS.Timeout>();
+
   /**
    * Handles new client connections
    * Requirements: 9.1 - Connection event handling
@@ -312,6 +315,9 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
       await this.gameService.storeMatch(match);
       
       this.logger.log(`[acknowledgeRules] Both players acknowledged! Starting round 1 timer at ${match.gameState.roundStartTime}`);
+
+      // Start server-side auto-selection timer for round 1
+      this.startRoundTimer(matchId, match.gameState.currentRound);
     }
 
     // Broadcast updated match state
@@ -361,6 +367,9 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     // If both players have selected, reveal cards and process round
     if (result.bothPlayersSelected) {
       this.logger.log(`[handleSelectCard] Both players selected cards in match ${matchId}, starting processRound...`);
+      
+      // Cancel the server-side round timer — both players selected in time
+      this.clearRoundTimer(matchId);
       
       // Immediately get and broadcast the updated match state
       const updatedMatch = await this.gameService.getMatch(matchId);
@@ -467,6 +476,9 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
           this.broadcastGameStateUpdate(matchId, match);
           
           this.logger.log(`[processRound] Match ${matchId} - Broadcasted new round state to all players`);
+
+          // Start server-side auto-selection timer for the new round
+          this.startRoundTimer(matchId, match.gameState.currentRound);
         }
       } else {
         this.logger.error(`[processRound] Match ${matchId} - Failed to advance to next round`);
@@ -625,6 +637,91 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.logger.log(
       `Player ${username} successfully reconnected to match ${matchId}`,
     );
+  }
+
+  /**
+   * Start a server-side 30-second timer for a round.
+   * When it fires, any player who hasn't selected a card gets their lowest card auto-selected.
+   */
+  private startRoundTimer(matchId: string, roundNumber: number): void {
+    // Clear any existing timer for this match
+    this.clearRoundTimer(matchId);
+
+    const ROUND_TIMEOUT_MS = 30_000;
+
+    const timer = setTimeout(async () => {
+      this.roundTimers.delete(matchId);
+      this.logger.log(`[RoundTimer] Timer expired for match ${matchId} round ${roundNumber} — auto-selecting cards`);
+
+      try {
+        const match = await this.gameService.getMatch(matchId);
+        if (!match) return;
+
+        // Only act if still in card_selection phase for the same round
+        if (match.gameState.gamePhase !== 'card_selection' || match.gameState.currentRound !== roundNumber) {
+          this.logger.log(`[RoundTimer] Match ${matchId} already advanced, skipping auto-select`);
+          return;
+        }
+
+        let anyAutoSelected = false;
+
+        for (const player of match.gameState.players) {
+          if (player.selectedCard === undefined && player.cards.length > 0) {
+            const lowestCard = Math.min(...player.cards);
+            this.logger.log(`[RoundTimer] Auto-selecting card ${lowestCard} for player ${player.username}`);
+
+            const result = await this.gameService.selectCardForMatch(matchId, player.id, lowestCard);
+            anyAutoSelected = true;
+
+            // Broadcast that this player's card was auto-selected
+            this.broadcastToMatch(matchId, 'gameEvent', {
+              type: 'CARD_SELECTED',
+              matchId,
+              playerId: player.id,
+              data: { cardSelected: true, autoSelected: true },
+              timestamp: new Date(),
+            });
+            this.broadcastToMatch(matchId, 'cardSelected', player.id);
+
+            if (result.bothPlayersSelected) {
+              // Both selected — process the round
+              const updatedMatch = await this.gameService.getMatch(matchId);
+              if (updatedMatch) this.broadcastGameStateUpdate(matchId, updatedMatch);
+              await this.processRound(matchId);
+              return;
+            }
+          }
+        }
+
+        if (anyAutoSelected) {
+          // Re-check: maybe the second player was already selected before we looped
+          const refreshed = await this.gameService.getMatch(matchId);
+          if (refreshed) {
+            const allSelected = refreshed.gameState.players.every(p => p.selectedCard !== undefined);
+            if (allSelected) {
+              this.broadcastGameStateUpdate(matchId, refreshed);
+              await this.processRound(matchId);
+            }
+          }
+        }
+      } catch (err) {
+        this.logger.error(`[RoundTimer] Error during auto-select for match ${matchId}:`, err);
+      }
+    }, ROUND_TIMEOUT_MS);
+
+    this.roundTimers.set(matchId, timer);
+    this.logger.log(`[RoundTimer] Started ${ROUND_TIMEOUT_MS / 1000}s timer for match ${matchId} round ${roundNumber}`);
+  }
+
+  /**
+   * Clear the round timer for a match (called when both players select before timeout)
+   */
+  private clearRoundTimer(matchId: string): void {
+    const existing = this.roundTimers.get(matchId);
+    if (existing) {
+      clearTimeout(existing);
+      this.roundTimers.delete(matchId);
+    }
   }
 
   /**

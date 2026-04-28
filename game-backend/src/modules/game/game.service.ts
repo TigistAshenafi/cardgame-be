@@ -581,6 +581,11 @@ export class GameService {
     gameState.gamePhase = 'card_selection';
     gameState.roundStartTime = new Date(); // Set synchronized timer start
 
+    // Clear each player's selectedCard so they can pick again this round
+    gameState.players.forEach(player => {
+      player.selectedCard = undefined;
+    });
+
     return { success: true, gameState };
   }
 
