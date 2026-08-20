@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: card-game-be
+    runtime: node
+    rootDir: game-backend
+    buildCommand: npm ci && npm run build
+    startCommand: node dist/main
+    envVars:
+      - key: NODE_ENV
+        value: production
