@@ -8,15 +8,28 @@ async function bootstrap() {
   // Configure CORS - Use environment variable for production
   const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
   const nodeEnv = process.env.NODE_ENV || 'development';
-  
-  const allowedOrigins = 
-    nodeEnv === 'production' 
-      ? [frontendUrl] // Production: only allow configured frontend URL
-      : [ // Development: allow localhost and preview deployments
-          'http://localhost:3000',
-          'https://card-game-platform.pages.dev',
-          /\.pages\.dev$/, // Allow all Cloudflare Pages preview deployments
-        ];
+
+  // Build allowed origins list — always include FRONTEND_URL plus any
+  // extra origins from CORS_ORIGIN (comma-separated)
+  const extraOrigins = (process.env.CORS_ORIGIN || '')
+    .split(',')
+    .map(o => o.trim())
+    .filter(Boolean);
+
+  const baseOrigins: (string | RegExp)[] = [
+    frontendUrl,
+    'http://localhost:3000',
+    'http://localhost:3001',
+    /\.vercel\.app$/,       // all Vercel preview/prod deployments
+    /\.pages\.dev$/,        // all Cloudflare Pages deployments
+    ...extraOrigins,
+  ];
+
+  const allowedOrigins = nodeEnv === 'production' ? baseOrigins : [
+    ...baseOrigins,
+    'http://localhost:3000',
+    'http://localhost:3001',
+  ];
 
   app.enableCors({
     origin: (origin, callback) => {
